@@ -41,6 +41,13 @@
 * AddressSanitizer passed the runnable checks with no reported memory errors. A live Explorer process restart and a physical display hot-plug were outside the test run. Reattachment and mixed-DPI coordinate conversion passed their automated checks.
 * GitHub initially selected the first pushed phase as its default branch. Changed the default to `main`.
 
-## Next phase
+## Release packaging
 
-Build and verify the release archive on `phase/release-packaging`, then merge and publish the validated release from `main`.
+* Added native version metadata, MIT licensing, attribution, installation and build instructions, and CPack ZIP packaging.
+* Built the final x64 Release from a clean build with MSVC 19.42 and Windows SDK 10.0.22621.0. All nine CTest checks passed across the managed sandbox and the interactive Windows 11 session. The six checks that run without Explorer also passed under AddressSanitizer.
+* Verified archive membership, SHA-256, x64 PE headers, system DLL dependencies and version 1.0.0. The extracted executable matched the tested Release output byte-for-byte and passed startup and shutdown.
+* Version 1.0.0 is cut from validated `main`. The portable ZIP and its checksum are the [GitHub release assets](https://github.com/Troydavis06/under-the-rug-windows/releases/tag/v1.0.0).
+
+## Remaining validation
+
+Live Windows 10, ARM64, a full Explorer process restart, and physical monitor hot-plug were outside the release test matrix. The x64 archive is unsigned. The README records the supported workflow and these limits.
