@@ -26,6 +26,13 @@
 * Added a watcher that owns no layout data and restores the native ListView's temporary visibility change on disable or process exit. Explorer placement and user settings are left intact.
 * The interactive smoke test verified overlap, topmost hits, Shell menu discovery, and native icon restoration after running independently of the rug. Next phase is `phase/rug-resizing`.
 
+### Rug resizing
+
+* Added eight mode-only perimeter handles, aspect lock, Ctrl+wheel scaling, fit, presets, and exact dimensions in DIPs. Dimensions persist independently per display.
+* Size changes transform the live pose and update constraint rest lengths in bounded steps. The solver keeps UVs, velocity and fold height, and resamples the mesh outside its spacing budget. Nested refinement preserves the triangle surface of a folded pose.
+* Corner and edge math, extreme dimensions, a stationary opposite corner, density changes, and an active folded resize above overlapping icon bumps passed. Win32 smoke validates the actual handle hit regions and resize path.
+* Next phase is `phase/road-rug-visual-polish`. The original `phase/visual-polish` name is retained for the existing 1.0 history.
+
 ## Research and architecture
 
 * Inspected upstream commit `69af7610163ee8548fa775940c8b8c3676686d79`, including the license, desktop window and icon scanner, simulation, and Metal shaders.

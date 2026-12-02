@@ -75,14 +75,14 @@ float Ground::height(Vec2 at) const {
     return std::lerp(top, bottom, y - static_cast<float>(iy));
 }
 
-Cloth::Cloth(Vec2 area, Vec2 size, int columns)
-    : area_(area), ground_(area), columns_(std::clamp(columns, 3, 64)), contact_(area, columns_) {
+Cloth::Cloth(Vec2 area, Vec2 size, int columns, int rows)
+    : area_(area), size_(size), ground_(area), columns_(std::clamp(columns, 3, 65)), contact_(area, columns_) {
     if (!std::isfinite(size.x) || !std::isfinite(size.y) ||
         size.x <= 0 || size.y <= 0 || size.x > area.x || size.y > area.y) {
         throw std::invalid_argument("Invalid cloth size");
     }
-    rows_ = static_cast<int>(std::clamp(
-        std::round(static_cast<float>(columns_ - 1) * size.y / size.x) + 1.0f, 3.0f, 64.0f));
+    rows_ = rows > 0 ? std::clamp(rows, 3, 65) : static_cast<int>(std::clamp(
+        std::round(static_cast<float>(columns_ - 1) * size.y / size.x) + 1.0f, 3.0f, 65.0f));
     const auto count = static_cast<std::size_t>(columns_) * rows_;
     particles_.resize(count);
     rest_.resize(count);
@@ -120,6 +120,7 @@ Cloth::Cloth(Vec2 area, Vec2 size, int columns)
         }
     }
     contact_.setTopology(triangles_);
+    contact_.setSpacing({size.x / static_cast<float>(columns_ - 1), size.y / static_cast<float>(rows_ - 1)});
     reset(area * 0.5f);
 }
 
@@ -135,6 +136,107 @@ void Cloth::reset(Vec2 center, float angle, float lift) {
     }
     std::ranges::fill(velocity_, Vec3{});
     speed_ = 0;
+}
+
+bool Cloth::resize(Vec2 dimensions, Vec2 pivot, float angle) {
+    if (!std::isfinite(dimensions.x) || !std::isfinite(dimensions.y) || !std::isfinite(pivot.x) ||
+        !std::isfinite(pivot.y) || !std::isfinite(angle) || dimensions.x < 0.001f || dimensions.y < 0.001f ||
+        dimensions.x > area_.x || dimensions.y > area_.y) return false;
+    if (size_ == dimensions) return true;
+    const float xScale = dimensions.x / size_.x, yScale = dimensions.y / size_.y;
+    if (!std::isfinite(xScale) || !std::isfinite(yScale)) return false;
+    const float c = std::cos(angle), s = std::sin(angle);
+    const auto vector = [=](Vec3 original) {
+        const float x = (original.x * c + original.y * s) * xScale;
+        const float y = (-original.x * s + original.y * c) * yScale;
+        return Vec3{x * c - y * s, x * s + y * c, original.z};
+    };
+    const Vec3 origin{pivot.x, pivot.y, 0};
+    const auto transform = [&](Vec3 original) { return origin + vector(original - origin); };
+    Vec2 low = xy(transform(particles_.front().position)), high = low;
+    for (auto& p : particles_) {
+        p.position = transform(p.position);
+        low = {std::min(low.x, p.position.x), std::min(low.y, p.position.y)};
+        high = {std::max(high.x, p.position.x), std::max(high.y, p.position.y)};
+    }
+    // Keep the folded shape in bounds as a unit. A rotated sheet can have a
+    // larger projected footprint than its rest dimensions.
+    const Vec2 extent = high - low;
+    const Vec2 fit{extent.x > area_.x ? area_.x / extent.x : 1.0f,
+        extent.y > area_.y ? area_.y / extent.y : 1.0f};
+    const Vec2 shift{std::clamp(0.0f, -low.x, std::max(-low.x, area_.x - high.x)),
+        std::clamp(0.0f, -low.y, std::max(-low.y, area_.y - high.y))};
+    const auto inward = [&](Vec3 p) {
+        return Vec3{(p.x - low.x) * fit.x + low.x + shift.x,
+            (p.y - low.y) * fit.y + low.y + shift.y, p.z};
+    };
+    float raise{};
+    for (auto& p : particles_) {
+        p.position = inward(p.position);
+        raise = std::max(raise, ground_.height(xy(p.position)) + thickness * 0.5f - p.position.z);
+    }
+    for (std::size_t i = 0; i < particles_.size(); ++i) {
+        particles_[i].position.z += raise;
+        previous_[i] = particles_[i].position;
+        velocity_[i] = limitLength(vector(velocity_[i]), 520);
+        rest_[i].x *= xScale;
+        rest_[i].y *= yScale;
+    }
+    if (grabbed()) grabTarget_ = bounded(inward(transform(grabTarget_)));
+    for (auto& constraint : constraints_) {
+        constraint.rest = length(rest_[constraint.a] - rest_[constraint.b]);
+        constraint.lambda = 0;
+    }
+    size_ = dimensions;
+    contact_.setSpacing({size_.x / static_cast<float>(columns_ - 1), size_.y / static_cast<float>(rows_ - 1)});
+    return true;
+}
+
+void Cloth::refineSpacing() {
+    const float dx = size_.x / static_cast<float>(columns_ - 1);
+    const float dy = size_.y / static_cast<float>(rows_ - 1);
+    const auto [lowest, highest] = std::ranges::minmax_element(particles_, {}, [](const Particle& p) {
+        return p.position.z;
+    });
+    const bool folded = highest->position.z - lowest->position.z > 2 * thickness;
+    auto columns = columns_, rows = rows_;
+    if (folded) {
+        // A nested two-way subdivision keeps folds on the original triangles.
+        if (std::max(dx, dy) > 38 && columns_ <= 33 && rows_ <= 33) {
+            columns = 2 * columns_ - 1;
+            rows = 2 * rows_ - 1;
+        }
+    } else {
+        if (dx < 13 || dx > 32) columns = std::clamp(static_cast<int>(std::round(size_.x / 22)) + 1, 5, 65);
+        if (dy < 13 || dy > 32) rows = std::clamp(static_cast<int>(std::round(size_.y / 22)) + 1, 5, 65);
+    }
+    if (columns == columns_ && rows == rows_) return;
+    Cloth replacement(area_, size_, columns, rows);
+    for (std::size_t i = 0; i < replacement.particles_.size(); ++i) {
+        auto& p = replacement.particles_[i];
+        const float x = p.uv.x * static_cast<float>(columns_ - 1), y = p.uv.y * static_cast<float>(rows_ - 1);
+        const int cx = std::min(static_cast<int>(x), columns_ - 2), cy = std::min(static_cast<int>(y), rows_ - 2);
+        const float u = x - static_cast<float>(cx), v = y - static_cast<float>(cy);
+        const int top = cy * columns_ + cx;
+        const auto interpolate = [&](Vec3 a, Vec3 b, Vec3 c, Vec3 d) {
+            return u + v <= 1 ? a * (1 - u - v) + b * u + c * v
+                : b * (1 - v) + c * (1 - u) + d * (u + v - 1);
+        };
+        p.position = interpolate(particles_[top].position, particles_[top + 1].position,
+            particles_[top + columns_].position, particles_[top + columns_ + 1].position);
+        replacement.velocity_[i] = interpolate(velocity_[top], velocity_[top + 1],
+            velocity_[top + columns_], velocity_[top + columns_ + 1]);
+        replacement.previous_[i] = p.position;
+    }
+    if (grabbed()) {
+        const auto uv = particles_[grab_].uv;
+        replacement.grab_ = static_cast<int>(std::round(uv.y * static_cast<float>(rows - 1))) * columns +
+            static_cast<int>(std::round(uv.x * static_cast<float>(columns - 1)));
+        replacement.grabTarget_ = grabTarget_;
+    }
+    replacement.ground_ = std::move(ground_);
+    replacement.speed_ = speed_;
+    *this = std::move(replacement);
 }
 
 Vec3 Cloth::bounded(Vec3 at) const {
