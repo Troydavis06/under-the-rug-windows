@@ -1,0 +1,167 @@
+#include "win/overlay.hpp"
+
+#include <shellscalingapi.h>
+
+#include <algorithm>
+#include <cstring>
+
+namespace rug::win {
+namespace {
+
+constexpr wchar_t overlayClass[] = L"UnderTheRug.Layer";
+
+BOOL CALLBACK collectMonitor(HMONITOR handle, HDC, LPRECT, LPARAM data) {
+    auto& output = *reinterpret_cast<std::vector<Monitor>*>(data);
+    MONITORINFO info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(handle, &info) && !IsRectEmpty(&info.rcWork)) {
+        UINT x{}, y{};
+        const UINT dpi = SUCCEEDED(GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &x, &y)) && x
+            ? x : 96;
+        output.push_back({handle, info.rcWork, dpi, (info.dwFlags & MONITORINFOF_PRIMARY) != 0});
+    }
+    return TRUE;
+}
+
+BOOL CALLBACK findDesktopView(HWND hwnd, LPARAM data) {
+    wchar_t name[32]{};
+    GetClassNameW(hwnd, name, static_cast<int>(std::size(name)));
+    if ((!lstrcmpW(name, L"WorkerW") || !lstrcmpW(name, L"Progman")) &&
+        IsWindowVisible(hwnd) && FindWindowExW(hwnd, nullptr, L"SHELLDLL_DefView", nullptr)) {
+        *reinterpret_cast<HWND*>(data) = hwnd;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+} // namespace
+
+std::vector<Monitor> monitors() {
+    std::vector<Monitor> result;
+    EnumDisplayMonitors(nullptr, nullptr, collectMonitor, reinterpret_cast<LPARAM>(&result));
+    return result;
+}
+
+HWND desktopAnchor() {
+    HWND result{};
+    EnumWindows(findDesktopView, reinterpret_cast<LPARAM>(&result));
+    if (result) return result;
+    const HWND shell = GetShellWindow();
+    return IsWindowVisible(shell) ? shell : nullptr;
+}
+
+bool placeAbove(HWND anchor, std::span<const HWND> frontToBack) {
+    if (!anchor || !IsWindow(anchor)) return false;
+    HWND previous = GetWindow(anchor, GW_HWNDPREV);
+    for (auto it = frontToBack.rbegin(); it != frontToBack.rend() && *it == previous; ++it) {
+        if (!IsWindowVisible(*it)) break;
+        previous = GetWindow(previous, GW_HWNDPREV);
+        if (it + 1 == frontToBack.rend()) return true;
+    }
+    previous = GetWindow(anchor, GW_HWNDPREV);
+    while (previous && std::ranges::find(frontToBack, previous) != frontToBack.end()) {
+        previous = GetWindow(previous, GW_HWNDPREV);
+    }
+    if (!previous || (GetWindowLongPtrW(previous, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
+        previous = HWND_NOTOPMOST;
+    }
+    constexpr UINT flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE |
+        SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
+    for (const HWND window : frontToBack) {
+        if (!SetWindowPos(window, previous, 0, 0, 0, 0, flags)) return false;
+        previous = window;
+    }
+    return true;
+}
+
+LayeredWindow::~LayeredWindow() {
+    if (handle_) DestroyWindow(handle_);
+    if (dib_) {
+        SelectObject(dc_, original_);
+        DeleteObject(dib_);
+    }
+    if (dc_) DeleteDC(dc_);
+}
+
+bool LayeredWindow::create(HINSTANCE instance, bool clickThrough, OverlayEvents* events) {
+    if (handle_ || dc_) return false;
+    WNDCLASSW cls{};
+    cls.hInstance = instance;
+    cls.lpszClassName = overlayClass;
+    cls.lpfnWndProc = procedure;
+    cls.hCursor = LoadCursorW(nullptr, IDC_HAND);
+    if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+    dc_ = CreateCompatibleDC(nullptr);
+    if (!dc_) return false;
+    const DWORD ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED |
+        (clickThrough ? WS_EX_TRANSPARENT : 0);
+    handle_ = CreateWindowExW(ex, overlayClass, L"Under the Rug", WS_POPUP,
+        0, 0, 1, 1, nullptr, nullptr, instance, events);
+    return handle_ != nullptr;
+}
+
+bool LayeredWindow::reserve(int width, int height) {
+    if (width <= stride_ && height <= rows_) return true;
+    const int stride = std::max(stride_, (width + 63) & ~63);
+    const int rows = std::max(rows_, (height + 63) & ~63);
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = stride;
+    info.bmiHeader.biHeight = -rows;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    void* bits{};
+    const HBITMAP dib = CreateDIBSection(dc_, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!dib) return false;
+    const HGDIOBJ replaced = SelectObject(dc_, dib);
+    if (!replaced || replaced == HGDI_ERROR) {
+        DeleteObject(dib);
+        return false;
+    }
+    if (dib_) DeleteObject(dib_);
+    else original_ = replaced;
+    dib_ = dib;
+    pixels_ = static_cast<std::uint32_t*>(bits);
+    stride_ = stride;
+    rows_ = rows;
+    return true;
+}
+
+bool LayeredWindow::present(RECT bounds, std::span<const std::uint32_t> pixels) {
+    const auto width = static_cast<std::int64_t>(bounds.right) - bounds.left;
+    const auto height = static_cast<std::int64_t>(bounds.bottom) - bounds.top;
+    if (!handle_ || width <= 0 || height <= 0 || width > 16384 || height > 16384 ||
+        pixels.size() != static_cast<std::size_t>(width * height)) return false;
+    if (!reserve(static_cast<int>(width), static_cast<int>(height))) return false;
+    // Flush submissions that may still reference this selected GDI bitmap.
+    GdiFlush();
+    const auto rowBytes = static_cast<std::size_t>(width) * sizeof(pixels_[0]);
+    for (std::int64_t y = 0; y < height; ++y) {
+        std::memcpy(pixels_ + y * stride_, pixels.data() + y * width, rowBytes);
+    }
+    POINT dst{bounds.left, bounds.top};
+    POINT src{};
+    SIZE size{static_cast<LONG>(width), static_cast<LONG>(height)};
+    BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    return UpdateLayeredWindow(handle_, nullptr, &dst, &size, dc_, &src, 0, &blend, ULW_ALPHA) != FALSE;
+}
+
+void LayeredWindow::hide() const {
+    if (handle_ && IsWindowVisible(handle_)) ShowWindow(handle_, SW_HIDE);
+}
+
+LRESULT CALLBACK LayeredWindow::procedure(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
+    if (id == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<CREATESTRUCTW*>(lparam);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
+    }
+    if (id == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (id == WM_ERASEBKGND) return 1;
+    if (auto* events = reinterpret_cast<OverlayEvents*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
+        return events->message(hwnd, id, wparam, lparam);
+    }
+    return DefWindowProcW(hwnd, id, wparam, lparam);
+}
+
+} // namespace rug::win
