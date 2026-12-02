@@ -4,7 +4,7 @@ A woven rug sits on your Windows desktop and drapes over the icons underneath. G
 
 ## Install and use
 
-1. Download `UnderTheRug-Windows-1.0.0-x64.zip` from the [latest release](https://github.com/Troydavis06/under-the-rug-windows/releases/latest) and extract it to a folder you keep.
+1. Download `UnderTheRug-Windows-1.1.0-x64.zip` from the [latest release](https://github.com/Troydavis06/under-the-rug-windows/releases/latest) and extract it to a folder you keep.
 2. Run `UnderTheRug.exe`. The portable build is unsigned and runs as your Windows user. It needs an interactive Explorer desktop.
 3. Drag any visible part of the rug to lift, slide, or fold it. Release the mouse to drop it. Scroll over the rug to rotate it.
 4. Right-click the rug or open its notification-area icon for the settings. Pick Garnet Kilim, Indigo Loom, or Oat Herringbone, change the size, toggle icon bumps or shadows, or switch to the primary display only.
@@ -31,13 +31,13 @@ ctest --test-dir build -C Release --output-on-failure
 .\build\Release\UnderTheRug.exe
 ```
 
-Run CTest from an interactive Explorer desktop to include the three live Windows Shell checks. The other checks use simulated input and controlled Win32 windows. To recreate the offscreen fabric preview, run `build\Release\render_tests.exe --preview build\render-preview.bmp`.
+Run CTest from an interactive Explorer desktop to include the four live Windows Shell checks. The icon-mode check temporarily replaces the visible icon layer and checks that the original positions and visibility return. The remaining checks use simulated input, disposable files, and controlled Win32 windows. To recreate the offscreen fabric preview, run `build\Release\render_tests.exe --preview build\render-preview.bmp`.
 
 To produce the portable ZIP and SHA-256 checksum, run CPack from the same shell.
 
 ```powershell
 cpack --config build/CPackConfig.cmake -C Release -B dist
-Get-FileHash dist/UnderTheRug-Windows-1.0.0-x64.zip -Algorithm SHA256
+Get-FileHash dist/UnderTheRug-Windows-1.1.0-x64.zip -Algorithm SHA256
 ```
 
 ## Current limits
@@ -45,7 +45,9 @@ Get-FileHash dist/UnderTheRug-Windows-1.0.0-x64.zip -Algorithm SHA256
 * The release targets x64 and was exercised on Windows 11. Windows 10 and ARM64 were outside the live test matrix.
 * Each display has an independent rug. Dragging stops at that display's work-area edge.
 * Icon bump positions come from Explorer and represent approximate icon shapes. Explorer's desktop window hierarchy can vary with alternate shells and third-party desktop managers.
-* Explorer restart recovery was exercised with a replacement desktop window and a simulated notification. The live test verifies Explorer attachment, icon geometry, tray registration, and shutdown. Physical monitor hot-plug was outside the test matrix.
+* The custom layer depends on Explorer's desktop icon list, and Shell extensions control which verbs and drop targets are available for each item.
+* Explorer restart recovery was exercised with a replacement desktop window and a simulated notification. The watchdog was also checked with a terminated test owner. The live test verifies Explorer attachment, folded resizing over overlapping icons, tray registration, and restoration. A full Explorer restart and physical monitor hot-plug were outside the test matrix.
+* The solver uses swept contact estimates and bounded stepping. Extreme compression or rapid motion can still create small transient intersections.
 
 ## Attribution
 

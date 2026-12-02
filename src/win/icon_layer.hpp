@@ -5,6 +5,7 @@
 namespace rug::win {
 
 inline constexpr UINT iconLayoutChanged = WM_APP + 5;
+inline constexpr UINT restoreExplorerIcons = WM_APP + 7;
 
 class IconLayer {
 public:

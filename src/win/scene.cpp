@@ -352,10 +352,16 @@ bool Scene::drawHandles(PixelRect fabric) {
     return handlesReady_;
 }
 
-bool Scene::exerciseResize() {
+bool Scene::exerciseResize(std::optional<POINT> above) {
     if (!resizeMode_) setResizeMode(true, false);
+    if (above) {
+        const auto point = local(*above);
+        const std::array wanted{Bump{point, 30, 20}};
+        if (cloth_.floor(point) < 12) return false;
+        cloth_.reset(rugPlacement(area_, cloth_.size(), wanted), 0, 25);
+    }
     const auto corner = cloth_.particles().front().position;
-    auto center = cloth_.center();
+    const auto center = above ? local(*above) : cloth_.center();
     cloth_.beginGrab(0, {center.x, center.y, std::min(115.0f, corner.z + 90.0f)});
     for (int i = 0; i < 48; ++i) cloth_.step();
     const float lifted = cloth_.particles().front().position.z;
