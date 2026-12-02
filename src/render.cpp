@@ -119,15 +119,17 @@ Vec3 unproject(Vec2 at, float height) {
     return {plane.x, plane.y, height};
 }
 
-std::optional<Hit> pick(MeshView mesh, Vec2 at) {
+std::optional<Hit> pick(MeshView mesh, Vec2 at, std::optional<Material> material) {
     std::optional<Hit> result;
     const auto p = mesh.points;
+    const auto* surface = material ? &texture(*material) : nullptr;
     for (const auto [a, b, c] : mesh.faces) {
         const RasterTriangle projected(project(p[a].position), project(p[b].position),
             project(p[c].position));
         if (projected.inverseArea == 0.0f) continue;
         const auto w = projected.at(at);
         if (!w.inside()) continue;
+        if (surface && !surface->sample(p[a].uv * w.a + p[b].uv * w.b + p[c].uv * w.c)) continue;
         const float height = p[a].position.z * w.a + p[b].position.z * w.b + p[c].position.z * w.c;
         if (result && height <= result->height) continue;
         const auto picked = w.a >= w.b && w.a >= w.c ? a : (w.b >= w.c ? b : c);

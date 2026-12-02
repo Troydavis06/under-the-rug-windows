@@ -59,6 +59,9 @@ int main(int argc, char** argv) {
         std::cerr << "Mixed-DPI icon coordinate conversion failed\n";
         return 1;
     }
+    const std::array stack{Icon{{30, 50}, 32, {}, 3}};
+    const auto stacked = monitorBumps(right, stack);
+    if (stacked.size() != 1 || stacked.front().height <= rightBumps.front().height) return 1;
     const std::array leftCluster{Bump{{26, 81}, 29, 19}, Bump{{23, 150}, 29, 19},
         Bump{{101, 96}, 29, 19}};
     const auto place = rugPlacement({1000, 700}, {460, 300}, leftCluster);

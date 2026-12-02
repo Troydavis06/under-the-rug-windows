@@ -146,10 +146,32 @@ bool Cloth::resize(Vec2 dimensions, Vec2 pivot, float angle) {
     const float xScale = dimensions.x / size_.x, yScale = dimensions.y / size_.y;
     if (!std::isfinite(xScale) || !std::isfinite(yScale)) return false;
     const float c = std::cos(angle), s = std::sin(angle);
-    const auto vector = [=](Vec3 original) {
-        const float x = (original.x * c + original.y * s) * xScale;
-        const float y = (-original.x * s + original.y * c) * yScale;
-        return Vec3{x * c - y * s, x * s + y * c, original.z};
+    const float crossAxis = c * s * (xScale - yScale);
+    transformPose(pivot, {c * c * xScale + s * s * yScale, crossAxis},
+        {crossAxis, s * s * xScale + c * c * yScale});
+    for (auto& rest : rest_) {
+        rest.x *= xScale;
+        rest.y *= yScale;
+    }
+    for (auto& constraint : constraints_) {
+        constraint.rest = length(rest_[constraint.a] - rest_[constraint.b]);
+        constraint.lambda = 0;
+    }
+    size_ = dimensions;
+    contact_.setSpacing({size_.x / static_cast<float>(columns_ - 1), size_.y / static_cast<float>(rows_ - 1)});
+    return true;
+}
+
+void Cloth::rotate(float radians) {
+    if (!std::isfinite(radians)) return;
+    const float c = std::cos(radians), s = std::sin(radians);
+    transformPose(center(), {c, s}, {-s, c});
+}
+
+void Cloth::transformPose(Vec2 pivot, Vec2 basisX, Vec2 basisY) {
+    const auto vector = [basisX, basisY](Vec3 point) {
+        const auto xy = basisX * point.x + basisY * point.y;
+        return Vec3{xy.x, xy.y, point.z};
     };
     const Vec3 origin{pivot.x, pivot.y, 0};
     const auto transform = [&](Vec3 original) { return origin + vector(original - origin); };
@@ -179,17 +201,8 @@ bool Cloth::resize(Vec2 dimensions, Vec2 pivot, float angle) {
         particles_[i].position.z += raise;
         previous_[i] = particles_[i].position;
         velocity_[i] = limitLength(vector(velocity_[i]), 520);
-        rest_[i].x *= xScale;
-        rest_[i].y *= yScale;
     }
     if (grabbed()) grabTarget_ = bounded(inward(transform(grabTarget_)));
-    for (auto& constraint : constraints_) {
-        constraint.rest = length(rest_[constraint.a] - rest_[constraint.b]);
-        constraint.lambda = 0;
-    }
-    size_ = dimensions;
-    contact_.setSpacing({size_.x / static_cast<float>(columns_ - 1), size_.y / static_cast<float>(rows_ - 1)});
-    return true;
 }
 
 void Cloth::refineSpacing() {

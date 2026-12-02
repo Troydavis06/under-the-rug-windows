@@ -262,10 +262,14 @@ public:
 
     std::vector<Icon> icons() const {
         std::vector<Icon> result;
+        std::map<std::pair<LONG, LONG>, std::size_t> stacks;
         for (const auto& pose : layout_) {
             if (!entry(pose.identity)) continue;
             const auto& display = displayFor(pose.display);
-            result.push_back({screenPoint(display, pose.center), MulDiv(38, static_cast<int>(display.dpi), 96), {}});
+            const auto center = screenPoint(display, pose.center);
+            const auto [where, added] = stacks.try_emplace({center.x, center.y}, result.size());
+            if (added) result.push_back({center, MulDiv(38, static_cast<int>(display.dpi), 96), {}});
+            else ++result[where->second].stack;
         }
         return result;
     }
