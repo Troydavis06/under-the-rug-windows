@@ -54,6 +54,40 @@ struct Particle {
 
 using Triangle = std::array<std::uint16_t, 3>;
 
+struct MeshView {
+    std::span<const Particle> points;
+    std::span<const Triangle> faces;
+};
+
+class SelfCollision {
+public:
+    SelfCollision(Vec2 area, int columns);
+    void setTopology(std::span<const Triangle> triangles);
+    void solve(std::span<Particle> particles, std::span<const Vec3> previous, int grab = -1);
+
+private:
+    using Edge = std::array<std::uint16_t, 2>;
+    struct Box { Vec3 low, high; };
+    struct Link { int index, next; };
+    struct Cells { int left, top, right, bottom; };
+
+    Box sweep(std::span<const std::uint16_t> indices, std::span<const Particle> particles,
+        std::span<const Vec3> previous) const;
+    Cells cells(Box box, float pad = 0) const;
+    void index(Box box, int primitive);
+    void clearGrid();
+    bool adjacent(int a, int b) const;
+    static bool overlaps(Box a, Box b);
+
+    Vec2 cellScale_;
+    int columns_, gridWidth_, gridHeight_;
+    std::vector<Triangle> triangles_;
+    std::vector<Edge> edges_;
+    std::vector<Box> boxes_;
+    std::vector<int> heads_, seen_;
+    std::vector<Link> links_;
+};
+
 class Cloth {
 public:
     static constexpr float frameTime = 1.0f / 60.0f;
@@ -75,6 +109,7 @@ public:
     float floor(Vec2 at) const { return ground_.height(at); }
     std::span<const Particle> particles() const { return particles_; }
     std::span<const Triangle> triangles() const { return triangles_; }
+    MeshView mesh() const { return {particles_, triangles_}; }
 
 private:
     struct Constraint {
@@ -84,20 +119,17 @@ private:
 
     void substep(float dt);
     void solve(float dt, bool reverse);
-    void selfContact();
     Vec3 bounded(Vec3 at) const;
-    int cell(float coordinate, int count) const;
 
     Vec2 area_;
     Ground ground_;
     int columns_{}, rows_{};
-    int gridWidth_{}, gridHeight_{};
     std::vector<Particle> particles_;
     std::vector<Vec3> velocity_, previous_, rest_;
     std::vector<Constraint> constraints_;
     std::vector<Triangle> triangles_;
-    std::vector<int> head_, next_;
-    Vec3 grabTarget_, grabPosition_;
+    SelfCollision contact_;
+    Vec3 grabTarget_;
     float speed_{};
     int grab_{-1};
 };
