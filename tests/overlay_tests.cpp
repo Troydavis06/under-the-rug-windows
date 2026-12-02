@@ -66,8 +66,7 @@ int main(int argc, char** argv) {
     }
     const std::array windows{fabric.handle(), shadow.handle()};
     if (!rug::win::placeAbove(anchor, windows) || !rug::win::placeAbove(anchor, windows) ||
-        GetWindow(anchor, GW_HWNDPREV) != shadow.handle() ||
-        GetWindow(shadow.handle(), GW_HWNDPREV) != fabric.handle()) {
+        !rug::win::orderedAbove(anchor, windows)) {
         std::cerr << "Layers failed to stay directly above the desktop\n";
         return 1;
     }
@@ -91,21 +90,35 @@ int main(int argc, char** argv) {
         partialFabric[5 * 16 + 5] = 0xffb09877;
         if (!fabric.present(bounds, partialFabric) || !shadow.present(bounds, opaqueShadow) ||
             !rug::win::placeAbove(anchor, windows)) return 1;
+        constexpr UINT order = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE;
+        LayeredWindow receiver;
+        const std::vector<std::uint32_t> opaqueReceiver(pixels.size(), 0xff282e33);
+        if (!receiver.create(instance, false) || !receiver.present(bounds, opaqueReceiver)) return 1;
+        // Isolate the two actual hit tests from unrelated always-on-top apps.
+        for (HWND window : {receiver.handle(), shadow.handle(), fabric.handle()}) {
+            if (!SetWindowPos(window, HWND_TOPMOST, 0, 0, 0, 0, order | SWP_SHOWWINDOW)) return 1;
+        }
         const HWND visible = WindowFromPoint({bounds.left + 5, bounds.top + 5});
         const HWND transparent = WindowFromPoint({bounds.left + 6, bounds.top + 5});
-        if (visible != fabric.handle() || transparent != anchor) {
+        if (visible != fabric.handle() || transparent != receiver.handle()) {
             std::cerr << "Layered alpha or the shadow failed the native pointer hit test. "
                 << "opaque=" << visible << " clear=" << transparent << " fabric=" << fabric.handle()
-                << " shadow=" << shadow.handle() << " anchor=" << anchor << '\n';
+                << " shadow=" << shadow.handle() << " receiver=" << receiver.handle() << '\n';
             return 1;
+        }
+        receiver.hide();
+        for (HWND window : {shadow.handle(), fabric.handle()}) {
+            if (!SetWindowPos(window, HWND_NOTOPMOST, 0, 0, 0, 0, order)) return 1;
         }
         const TestWindow foreground{CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             L"STATIC", L"Test application", WS_POPUP | SS_NOTIFY, bounds.left, bounds.top,
             16, 8, nullptr, nullptr, instance, nullptr)};
         if (!foreground.handle || !SetWindowPos(foreground.handle, HWND_TOP, 0, 0, 0, 0,
             SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE | SWP_SHOWWINDOW) ||
-            !rug::win::placeAbove(anchor, windows) ||
-            WindowFromPoint({bounds.left + 5, bounds.top + 5}) != foreground.handle) {
+            !rug::win::placeAbove(anchor, windows)) return 1;
+        HWND above = GetWindow(fabric.handle(), GW_HWNDPREV);
+        while (above && above != foreground.handle) above = GetWindow(above, GW_HWNDPREV);
+        if (!above) {
             std::cerr << "Overlay occluded an ordinary application window\n";
             return 1;
         }

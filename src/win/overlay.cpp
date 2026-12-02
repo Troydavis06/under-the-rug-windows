@@ -51,6 +51,8 @@ HWND visibleAbove(HWND hwnd) {
     return nullptr;
 }
 
+} // namespace
+
 bool orderedAbove(HWND anchor, std::span<const HWND> frontToBack) {
     for (auto it = frontToBack.rbegin(); it != frontToBack.rend(); ++it) {
         anchor = visibleAbove(anchor);
@@ -58,8 +60,6 @@ bool orderedAbove(HWND anchor, std::span<const HWND> frontToBack) {
     }
     return true;
 }
-
-} // namespace
 
 std::vector<Monitor> monitors() {
     std::vector<Monitor> result;

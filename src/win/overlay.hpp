@@ -17,6 +17,7 @@ struct Monitor {
 
 std::vector<Monitor> monitors();
 HWND desktopAnchor();
+bool orderedAbove(HWND anchor, std::span<const HWND> frontToBack);
 bool placeAbove(HWND anchor, std::span<const HWND> frontToBack);
 
 class OverlayEvents {
