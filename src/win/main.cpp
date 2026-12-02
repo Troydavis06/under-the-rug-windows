@@ -1,130 +1,346 @@
-#include "win/overlay.hpp"
-#include "render.hpp"
+#include "win/scene.hpp"
 
+#include <shellapi.h>
 #include <windowsx.h>
 
 #include <algorithm>
-#include <array>
+#include <chrono>
+#include <string_view>
 
 namespace {
 
-class Scene final : public rug::win::OverlayEvents {
-public:
-    explicit Scene(rug::win::Monitor monitor)
-        : work_(monitor.work), scale_(static_cast<float>(monitor.dpi) / 96.0f),
-          area_{static_cast<float>(work_.right - work_.left) / scale_,
-              static_cast<float>(work_.bottom - work_.top) / scale_},
-          cloth_(area_, clothSize(area_)) {}
+using namespace rug::win;
+using Clock = std::chrono::steady_clock;
 
-    bool start(HINSTANCE instance) {
-        if (!layer_.create(instance, false, this) || !draw()) return false;
-        tick(layer_.handle());
-        return SetTimer(layer_.handle(), 1, 16, nullptr) != 0;
+constexpr wchar_t controllerClass[] = L"UnderTheRug.Controller";
+constexpr UINT trayMessage = WM_APP + 1;
+constexpr UINT showRug = WM_APP + 4;
+constexpr UINT_PTR animationTimer = 1;
+constexpr UINT_PTR shellTimer = 2;
+constexpr UINT_PTR smokeTimer = 3;
+constexpr UINT trayId = 1;
+
+enum Command : UINT {
+    toggleRug = 100, resetRug, smallSize, mediumSize, largeSize, toggleIcons, toggleDisplays, quit
+};
+
+bool sameDisplay(const Monitor& a, const Monitor& b) {
+    return a.handle == b.handle && a.dpi == b.dpi && a.primary == b.primary && EqualRect(&a.work, &b.work);
+}
+
+class Application {
+public:
+    Application(HINSTANCE instance, bool smoke)
+        : instance_(instance), smoke_(smoke), settings_(smoke ? Settings{} : loadSettings()) {}
+
+    ~Application() {
+        if (trayAdded_) tray(NIM_DELETE);
+        scenes_.clear();
+        if (fixture_) DestroyWindow(fixture_);
+        if (window_) DestroyWindow(window_);
     }
 
-    LRESULT message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) override {
-        switch (id) {
-        case WM_RBUTTONUP:
-        case WM_CLOSE:
-            PostQuitMessage(0);
-            return 0;
-        case WM_TIMER:
-            tick(hwnd);
-            return 0;
-        case WM_LBUTTONDOWN: {
-            POINT mouse{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
-            if (!ClientToScreen(hwnd, &mouse)) return 0;
-            const auto at = local(mouse);
-            const auto hit = rug::pick(cloth_, at);
-            if (!hit) return 0;
-            grabHeight_ = std::max(94.0f, hit->height + 48.0f);
-            grabOffset_ = rug::project(cloth_.particles()[hit->particle].position) - at;
-            cloth_.beginGrab(hit->particle, rug::unproject(at + grabOffset_, grabHeight_));
-            SetCapture(hwnd);
-            quietFrames_ = 0;
+    int run() {
+        if (!create()) return smoke_ && monitors().empty() ? 77 : 1;
+        MSG message{};
+        BOOL result{};
+        while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
+            TranslateMessage(&message);
+            DispatchMessageW(&message);
+        }
+        return result == 0 ? static_cast<int>(message.wParam) : 1;
+    }
+
+private:
+    static LRESULT CALLBACK procedure(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
+        if (id == WM_NCCREATE) {
+            const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lparam);
+            auto* app = static_cast<Application*>(create->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(app));
+            app->window_ = hwnd;
+        }
+        if (auto* app = reinterpret_cast<Application*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
+            try {
+                return app->message(hwnd, id, wparam, lparam);
+            } catch (const std::exception&) {
+                PostQuitMessage(1);
+                return 0;
+            }
+        }
+        return DefWindowProcW(hwnd, id, wparam, lparam);
+    }
+
+    bool create() {
+        WNDCLASSW cls{};
+        cls.hInstance = instance_;
+        cls.lpfnWndProc = procedure;
+        cls.lpszClassName = controllerClass;
+        if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
+        window_ = CreateWindowExW(WS_EX_TOOLWINDOW, controllerClass, L"Under the Rug", WS_POPUP,
+            0, 0, 0, 0, nullptr, nullptr, instance_, this);
+        if (!window_) return false;
+        if (smoke_) {
+            fixture_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"Test desktop",
+                WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance_, nullptr);
+            if (!fixture_ || !SetTimer(window_, smokeTimer, 250, nullptr)) return false;
+        } else {
+            taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+            if (!SetTimer(window_, shellTimer, 350, nullptr)) return false;
+        }
+        refreshShell();
+        return !scenes_.empty() || !smoke_;
+    }
+
+    LRESULT message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
+        if (taskbarCreated_ && id == taskbarCreated_) {
+            trayAdded_ = false;
+            anchor_ = nullptr;
+            refreshShell();
             return 0;
         }
-        case WM_LBUTTONUP:
-        case WM_CANCELMODE:
-        case WM_CAPTURECHANGED:
-            endGrab(hwnd);
+        switch (id) {
+        case WM_DISPLAYCHANGE:
+        case WM_DPICHANGED:
+        case WM_SETTINGCHANGE:
+            if (!smoke_ && !PostMessageW(hwnd, WM_TIMER, shellTimer, 0)) return 1;
+            return 0;
+        case WM_TIMER:
+            if (wparam == animationTimer) animate();
+            if (wparam == shellTimer) refreshShell();
+            if (wparam == smokeTimer) {
+                ordered_ = orderScenes();
+                PostQuitMessage(!ordered_ || animationFrames_ == 0 ? 1 : 0);
+            }
+            return 0;
+        case sceneMenu:
+            menu({GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)});
+            return 0;
+        case trayMessage:
+            if (!trayVersion4_ && LOWORD(lparam) == WM_RBUTTONUP) {
+                POINT cursor{};
+                if (GetCursorPos(&cursor)) menu(cursor);
+            } else if (LOWORD(lparam) == WM_CONTEXTMENU || LOWORD(lparam) == NIN_SELECT ||
+                LOWORD(lparam) == NIN_KEYSELECT) {
+                menu({GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam)});
+            }
+            return 0;
+        case wakeAnimation:
+            return updateTimer() ? 0 : 1;
+        case showRug:
+            if (!settings_.visible) change(toggleRug);
+            return 0;
+        case WM_ENDSESSION:
+            if (wparam) PostQuitMessage(0);
+            return 0;
+        case WM_CLOSE:
+            EndMenu();
+            PostQuitMessage(0);
             return 0;
         default:
             return DefWindowProcW(hwnd, id, wparam, lparam);
         }
     }
 
-private:
-    static rug::Vec2 clothSize(rug::Vec2 area) {
-        const float width = std::min({area.x * 0.53f, area.y * 1.06f, 780.0f});
-        return {width, width * 0.65f};
-    }
-
-    rug::Vec2 local(POINT at) const {
-        return {static_cast<float>(at.x - work_.left) / scale_,
-            static_cast<float>(at.y - work_.top) / scale_};
-    }
-
-    void endGrab(HWND hwnd) {
-        if (!cloth_.grabbed()) return;
-        cloth_.release();
-        if (GetCapture() == hwnd) ReleaseCapture();
-    }
-
-    void tick(HWND hwnd) {
-        if (cloth_.grabbed()) {
-            POINT cursor{};
-            if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000) || !GetCursorPos(&cursor)) endGrab(hwnd);
-            else cloth_.moveGrab(rug::unproject(local(cursor) + grabOffset_, grabHeight_));
+    void refreshShell() {
+        if (!smoke_ && !trayAdded_) {
+            trayAdded_ = tray(NIM_ADD);
+            trayVersion4_ = trayAdded_ && tray(NIM_SETVERSION);
         }
-        if (quietFrames_ < 40) {
-            cloth_.step();
-            quietFrames_ = cloth_.grabbed() || cloth_.speed() >= 2.0f ? 0 : quietFrames_ + 1;
-            if (!draw()) {
+        const HWND current = smoke_ ? fixture_ : desktopAnchor();
+        if (current != anchor_) {
+            anchor_ = current;
+            icons_.clear();
+            for (auto& scene : scenes_) scene->setIcons({});
+            scanTick_ = 0;
+        }
+        if (!smoke_ && settings_.icons && current) {
+            if (auto scan = scanner_.take(); scan && scan->anchor == current) {
+                icons_ = std::move(scan->icons);
+                for (auto& scene : scenes_) scene->setIcons(icons_);
+            }
+            if (scanTick_++ % 5 == 0) scanner_.request(current);
+        }
+        refreshDisplays();
+        ordered_ = orderScenes();
+        if (!updateTimer()) PostQuitMessage(1);
+    }
+
+    void refreshDisplays() {
+        auto displays = monitors();
+        if (!settings_.allDisplays) {
+            std::erase_if(displays, [](const Monitor& m) { return !m.primary; });
+        }
+        const bool same = scenes_.size() == displays.size() &&
+            std::ranges::equal(scenes_, displays, [](const auto& s, const Monitor& m) {
+                return sameDisplay(s->monitor(), m);
+            });
+        if (same) return;
+        std::vector<std::unique_ptr<Scene>> updated;
+        for (auto display : displays) {
+            const auto existing = std::ranges::find_if(scenes_, [&](const auto& scene) {
+                return scene && sameDisplay(scene->monitor(), display);
+            });
+            if (existing != scenes_.end()) {
+                updated.push_back(std::move(*existing));
+            } else {
+                auto scene = std::make_unique<Scene>(display, settings_, window_);
+                if (!scene->start(instance_)) continue;
+                scene->setIcons(icons_);
+                updated.push_back(std::move(scene));
+            }
+        }
+        scenes_ = std::move(updated);
+    }
+
+    bool orderScenes() {
+        windows_.clear();
+        if (anchor_ && settings_.visible) {
+            for (const auto& scene : scenes_) {
+                if (const HWND hwnd = scene->window()) windows_.push_back(hwnd);
+            }
+            if (!windows_.empty() && placeAbove(anchor_, windows_)) return true;
+        }
+        for (auto& scene : scenes_) scene->hide();
+        return false;
+    }
+
+    bool updateTimer() {
+        const bool shouldRun = ordered_ && settings_.visible &&
+            std::ranges::any_of(scenes_, [](const auto& scene) { return scene->active(); });
+        if (shouldRun == animating_) return true;
+        if (shouldRun) {
+            lastFrame_ = Clock::now();
+            remaining_ = {};
+            animating_ = SetTimer(window_, animationTimer, 16, nullptr) != 0;
+            return animating_;
+        }
+        KillTimer(window_, animationTimer);
+        animating_ = false;
+        return true;
+    }
+
+    void animate() {
+        if (!animating_) return;
+        const auto now = Clock::now();
+        constexpr std::chrono::duration<double> step{rug::Cloth::frameTime};
+        remaining_ = std::min(step * 3, remaining_ + std::chrono::duration<double>(now - lastFrame_));
+        lastFrame_ = now;
+        const int steps = static_cast<int>(remaining_ / step);
+        if (steps == 0) return;
+        remaining_ -= step * steps;
+        for (auto& scene : scenes_) {
+            if (!scene->tick(steps) && smoke_) {
                 PostQuitMessage(1);
                 return;
             }
         }
-        if (++anchorTicks_ >= 15 || !IsWindowVisible(hwnd)) {
-            anchorTicks_ = 0;
-            const std::array windows{hwnd};
-            if (const auto anchor = rug::win::desktopAnchor(); !rug::win::placeAbove(anchor, windows)) {
-                layer_.hide();
-            }
+        animationFrames_ += static_cast<unsigned>(steps);
+        if (!updateTimer()) PostQuitMessage(1);
+    }
+
+    bool tray(DWORD operation) const {
+        NOTIFYICONDATAW data{};
+        data.cbSize = sizeof(data);
+        data.hWnd = window_;
+        data.uID = trayId;
+        data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.uCallbackMessage = trayMessage;
+        data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        lstrcpyW(data.szTip, L"Under the Rug");
+        data.uVersion = NOTIFYICON_VERSION_4;
+        return Shell_NotifyIconW(operation, &data) != FALSE;
+    }
+
+    void menu(POINT at) {
+        const HMENU popup = CreatePopupMenu();
+        if (!popup) return;
+        if (at.x == -1 && at.y == -1) GetCursorPos(&at);
+        AppendMenuW(popup, MF_STRING, toggleRug, settings_.visible ? L"&Hide rug" : L"&Show rug");
+        AppendMenuW(popup, MF_STRING, resetRug, L"&Reset placement");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, MF_STRING | (settings_.size == 0 ? MF_CHECKED : 0), smallSize, L"&Small rug");
+        AppendMenuW(popup, MF_STRING | (settings_.size == 1 ? MF_CHECKED : 0), mediumSize, L"&Medium rug");
+        AppendMenuW(popup, MF_STRING | (settings_.size == 2 ? MF_CHECKED : 0), largeSize, L"&Large rug");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, MF_STRING | (settings_.icons ? MF_CHECKED : 0), toggleIcons, L"&Icon bumps");
+        AppendMenuW(popup, MF_STRING | (settings_.allDisplays ? MF_CHECKED : 0),
+            toggleDisplays, L"&All displays");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, MF_STRING, quit, L"&Quit Under the Rug");
+        SetForegroundWindow(window_);
+        const auto command = static_cast<UINT>(TrackPopupMenuEx(popup,
+            TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, window_, nullptr));
+        PostMessageW(window_, WM_NULL, 0, 0);
+        DestroyMenu(popup);
+        if (command) change(command);
+        if (trayAdded_) tray(NIM_SETFOCUS);
+    }
+
+    void change(UINT command) {
+        switch (command) {
+        case quit: PostQuitMessage(0); return;
+        case resetRug:
+            for (auto& scene : scenes_) scene->reset();
+            return;
+        case toggleRug: settings_.visible = !settings_.visible; break;
+        case toggleDisplays: settings_.allDisplays = !settings_.allDisplays; break;
+        case toggleIcons:
+            settings_.icons = !settings_.icons;
+            icons_.clear();
+            for (auto& scene : scenes_) scene->setIcons({});
+            scanTick_ = 0;
+            break;
+        case smallSize:
+        case mediumSize:
+        case largeSize:
+            settings_.size = static_cast<int>(command - smallSize);
+            scenes_.clear();
+            break;
+        default: return;
         }
+        if (!saveSettings(settings_)) OutputDebugStringW(L"Under the Rug: unable to save settings.\n");
+        refreshShell();
     }
 
-    bool draw() {
-        renderer_.draw(cloth_, {0, 0, work_.right - work_.left, work_.bottom - work_.top}, scale_);
-        const auto& image = renderer_.fabric();
-        const auto b = image.bounds;
-        return !b.empty() && layer_.present({work_.left + b.left, work_.top + b.top,
-            work_.left + b.right, work_.top + b.bottom}, image.pixels);
-    }
+    HINSTANCE instance_;
+    HWND window_{}, fixture_{}, anchor_{};
+    bool smoke_, trayAdded_{}, trayVersion4_{}, ordered_{}, animating_{};
+    UINT taskbarCreated_{}, scanTick_{};
+    unsigned animationFrames_{};
+    Settings settings_;
+    IconScanner scanner_;
+    std::vector<Icon> icons_;
+    std::vector<std::unique_ptr<Scene>> scenes_;
+    std::vector<HWND> windows_;
+    Clock::time_point lastFrame_;
+    std::chrono::duration<double> remaining_{};
+};
 
-    RECT work_;
-    float scale_;
-    rug::Vec2 area_;
-    rug::Cloth cloth_;
-    rug::Renderer renderer_;
-    rug::Vec2 grabOffset_;
-    float grabHeight_{};
-    int quietFrames_{}, anchorTicks_{};
-    rug::win::LayeredWindow layer_;
+struct InstanceLock {
+    HANDLE handle;
+    ~InstanceLock() { if (handle) CloseHandle(handle); }
 };
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
-    const auto displays = rug::win::monitors();
-    if (displays.empty()) return 1;
-    const auto primary = std::ranges::find(displays, true, &rug::win::Monitor::primary);
-    Scene scene(primary == displays.end() ? displays.front() : *primary);
-    if (!scene.start(instance)) return 1;
-    MSG message{};
-    while (GetMessageW(&message, nullptr, 0, 0) > 0) {
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
+    const std::wstring_view command(commandLine);
+    const bool smoke = command == L"--smoke-test";
+    if (command == L"--quit") {
+        if (const HWND existing = FindWindowW(controllerClass, nullptr)) {
+            PostMessageW(existing, WM_CLOSE, 0, 0);
+        }
+        return 0;
     }
-    return static_cast<int>(message.wParam);
+    const InstanceLock lock{smoke ? nullptr : CreateMutexW(nullptr, FALSE, L"Local\\UnderTheRug.Windows")};
+    if (!smoke && lock.handle && GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (const HWND existing = FindWindowW(controllerClass, nullptr)) PostMessageW(existing, showRug, 0, 0);
+        return 0;
+    }
+    if (!smoke && !lock.handle) return 1;
+    try {
+        return Application(instance, smoke).run();
+    } catch (const std::exception&) {
+        return 1;
+    }
 }
