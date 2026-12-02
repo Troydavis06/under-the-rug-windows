@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <string_view>
 
 namespace {
@@ -18,6 +19,7 @@ constexpr UINT showRug = WM_APP + 4;
 constexpr UINT_PTR animationTimer = 1;
 constexpr UINT_PTR shellTimer = 2;
 constexpr UINT_PTR smokeTimer = 3;
+constexpr UINT_PTR recoveryTimer = 4;
 constexpr UINT trayId = 1;
 
 enum Command : UINT {
@@ -31,8 +33,9 @@ bool sameDisplay(const Monitor& a, const Monitor& b) {
 
 class Application {
 public:
-    Application(HINSTANCE instance, bool smoke)
-        : instance_(instance), smoke_(smoke), settings_(smoke ? Settings{} : loadSettings()) {}
+    Application(HINSTANCE instance, bool smoke, bool liveShell)
+        : instance_(instance), smoke_(smoke), liveShell_(liveShell),
+          settings_(smoke ? Settings{} : loadSettings()) {}
 
     ~Application() {
         if (trayAdded_) tray(NIM_DELETE);
@@ -42,6 +45,7 @@ public:
     }
 
     int run() {
+        if (liveShell_ && !desktopAnchor()) return 77;
         if (!create()) return smoke_ && monitors().empty() ? 77 : 1;
         MSG message{};
         BOOL result{};
@@ -80,16 +84,50 @@ private:
         window_ = CreateWindowExW(WS_EX_TOOLWINDOW, controllerClass, L"Under the Rug", WS_POPUP,
             0, 0, 0, 0, nullptr, nullptr, instance_, this);
         if (!window_) return false;
-        if (smoke_) {
-            fixture_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"Test desktop",
-                WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, instance_, nullptr);
-            if (!fixture_ || !SetTimer(window_, smokeTimer, 250, nullptr)) return false;
+        taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
+        if (smoke_ && !liveShell_) {
+            fixture_ = fixtureWindow();
+            if (!fixture_ || !taskbarCreated_) return false;
         } else {
-            taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
             if (!SetTimer(window_, shellTimer, 350, nullptr)) return false;
         }
         refreshShell();
-        return !scenes_.empty() || !smoke_;
+        if (!smoke_) return true;
+        if (scenes_.empty() || !ordered_) return false;
+        if (liveShell_) return SetTimer(window_, smokeTimer, 2230, nullptr) != 0;
+        return SetTimer(window_, recoveryTimer, 150, nullptr) && SetTimer(window_, smokeTimer, 490, nullptr);
+    }
+
+    HWND fixtureWindow() const {
+        return CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, L"STATIC", L"Test desktop",
+            WS_POPUP | WS_VISIBLE, 0, 0, 1, 1, nullptr, nullptr, instance_, nullptr);
+    }
+
+    void simulateShellRestart() {
+        KillTimer(window_, recoveryTimer);
+        const HWND lost = fixture_;
+        fixture_ = nullptr;
+        DestroyWindow(lost);
+        refreshShell();
+        const bool hidden = !ordered_ && std::ranges::none_of(scenes_, [](const auto& scene) {
+            return IsWindowVisible(scene->window()) || IsWindowVisible(scene->shadow());
+        });
+        fixture_ = fixtureWindow();
+        if (fixture_) SendMessageW(window_, taskbarCreated_, 0, 0);
+        recovered_ = hidden && ordered_ && !windows_.empty() &&
+            GetWindow(fixture_, GW_HWNDPREV) == windows_.back();
+        if (!recovered_) {
+            std::fprintf(stderr, "Desktop recovery: former layer hidden=%d new layer ordered=%d windows=%zu\n",
+                hidden, ordered_, windows_.size());
+            for (const HWND window : windows_) {
+                std::fprintf(stderr, "  layer=%p predecessor=%p successor=%p\n",
+                    static_cast<void*>(window), static_cast<void*>(GetWindow(window, GW_HWNDPREV)),
+                    static_cast<void*>(GetWindow(window, GW_HWNDNEXT)));
+            }
+            std::fprintf(stderr, "  anchor=%p predecessor=%p successor=%p\n",
+                static_cast<void*>(fixture_), static_cast<void*>(GetWindow(fixture_, GW_HWNDPREV)),
+                static_cast<void*>(GetWindow(fixture_, GW_HWNDNEXT)));
+        }
     }
 
     LRESULT message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
@@ -108,9 +146,13 @@ private:
         case WM_TIMER:
             if (wparam == animationTimer) animate();
             if (wparam == shellTimer) refreshShell();
+            if (wparam == recoveryTimer && smoke_) simulateShellRestart();
             if (wparam == smokeTimer) {
                 ordered_ = orderScenes();
-                PostQuitMessage(!ordered_ || animationFrames_ == 0 ? 1 : 0);
+                const bool integrated = liveShell_ ? scanReceived_ && trayAdded_ : recovered_;
+                std::fprintf(stderr, "Application smoke: displays=%zu ordered=%d shell=%d frames=%u\n",
+                    scenes_.size(), ordered_, integrated, animationFrames_);
+                PostQuitMessage(!ordered_ || !integrated || animationFrames_ == 0 ? 1 : 0);
             }
             return 0;
         case sceneMenu:
@@ -143,19 +185,20 @@ private:
     }
 
     void refreshShell() {
-        if (!smoke_ && !trayAdded_) {
+        if ((!smoke_ || liveShell_) && !trayAdded_) {
             trayAdded_ = tray(NIM_ADD);
             trayVersion4_ = trayAdded_ && tray(NIM_SETVERSION);
         }
-        const HWND current = smoke_ ? fixture_ : desktopAnchor();
+        const HWND current = smoke_ && !liveShell_ ? fixture_ : desktopAnchor();
         if (current != anchor_) {
             anchor_ = current;
             icons_.clear();
             for (auto& scene : scenes_) scene->setIcons({});
             scanTick_ = 0;
         }
-        if (!smoke_ && settings_.icons && current) {
+        if ((!smoke_ || liveShell_) && settings_.icons && current) {
             if (auto scan = scanner_.take(); scan && scan->anchor == current) {
+                scanReceived_ = true;
                 icons_ = std::move(scan->icons);
                 for (auto& scene : scenes_) scene->setIcons(icons_);
             }
@@ -325,7 +368,7 @@ private:
 
     HINSTANCE instance_;
     HWND window_{}, fixture_{}, anchor_{};
-    bool smoke_, trayAdded_{}, trayVersion4_{}, ordered_{}, animating_{};
+    bool smoke_, liveShell_, trayAdded_{}, trayVersion4_{}, ordered_{}, animating_{}, recovered_{}, scanReceived_{};
     UINT taskbarCreated_{}, scanTick_{};
     unsigned animationFrames_{};
     Settings settings_;
@@ -346,7 +389,8 @@ struct InstanceLock {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     const std::wstring_view command(commandLine);
-    const bool smoke = command == L"--smoke-test";
+    const bool liveShell = command == L"--shell-smoke-test";
+    const bool smoke = liveShell || command == L"--smoke-test";
     if (command == L"--quit") {
         if (const HWND existing = FindWindowW(controllerClass, nullptr)) {
             PostMessageW(existing, WM_CLOSE, 0, 0);
@@ -360,7 +404,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     }
     if (!smoke && !lock.handle) return 1;
     try {
-        return Application(instance, smoke).run();
+        return Application(instance, smoke, liveShell).run();
     } catch (const std::exception&) {
         return 1;
     }

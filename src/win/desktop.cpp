@@ -18,47 +18,63 @@ namespace {
 
 using Microsoft::WRL::ComPtr;
 
-ComPtr<IShellView> desktopView() {
+ComPtr<IShellView> desktopView(IconScanFailure& failure) {
     ComPtr<IShellWindows> windows;
-    if (FAILED(CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL,
-        IID_PPV_ARGS(windows.GetAddressOf())))) return {};
+    failure = {"create ShellWindows", CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_ALL,
+        IID_PPV_ARGS(windows.GetAddressOf()))};
+    if (FAILED(failure.error)) return {};
     VARIANT location{};
     location.vt = VT_I4;
     location.lVal = CSIDL_DESKTOP;
     VARIANT root{};
     long hwnd{};
     ComPtr<IDispatch> desktop;
-    if (windows->FindWindowSW(&location, &root, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH,
-        desktop.GetAddressOf()) != S_OK || !desktop) return {};
+    failure = {"find desktop", windows->FindWindowSW(&location, &root, SWC_DESKTOP, &hwnd,
+        SWFO_NEEDDISPATCH, desktop.GetAddressOf())};
+    if (failure.error != S_OK || !desktop) return {};
     ComPtr<IServiceProvider> services;
-    if (FAILED(desktop.As(&services))) return {};
+    failure = {"get desktop services", desktop.As(&services)};
+    if (FAILED(failure.error)) return {};
     ComPtr<IShellBrowser> browser;
-    if (FAILED(services->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(browser.GetAddressOf())))) {
-        return {};
-    }
+    failure = {"get shell browser", services->QueryService(SID_STopLevelBrowser,
+        IID_PPV_ARGS(browser.GetAddressOf()))};
+    if (FAILED(failure.error)) return {};
     ComPtr<IShellView> view;
-    if (FAILED(browser->QueryActiveShellView(view.GetAddressOf()))) return {};
+    failure = {"get active shell view", browser->QueryActiveShellView(view.GetAddressOf())};
+    if (FAILED(failure.error)) return {};
     return view;
 }
 
 } // namespace
 
-std::optional<IconScan> scanDesktopIcons(HWND anchor) {
-    if (!anchor || !IsWindow(anchor)) return std::nullopt;
-    const auto view = desktopView();
-    HWND hwnd{};
-    if (!view || FAILED(view->GetWindow(&hwnd)) || !hwnd ||
-        GetAncestor(hwnd, GA_ROOT) != anchor) return std::nullopt;
-    const HWND list = FindWindowExW(hwnd, nullptr, WC_LISTVIEWW, nullptr);
+std::optional<IconScan> scanDesktopIcons(HWND anchor, IconScanFailure* diagnostic) {
+    IconScanFailure local;
+    auto& failure = diagnostic ? *diagnostic : local;
+    if (!anchor || !IsWindow(anchor)) {
+        failure = {"validate desktop window", E_HANDLE};
+        return std::nullopt;
+    }
+    const auto view = desktopView(failure);
+    if (!view) return std::nullopt;
+    // The remote IShellView can reject GetWindow while its Explorer apartment
+    // dispatches input-synchronous calls. Use the already-resolved HWND tree
+    // for coordinate mapping and the documented folder interfaces for items.
+    const HWND hwnd = FindWindowExW(anchor, nullptr, L"SHELLDLL_DefView", nullptr);
+    const HWND list = hwnd ? FindWindowExW(hwnd, nullptr, WC_LISTVIEWW, nullptr) : nullptr;
     if (list && !IsWindowVisible(list)) return IconScan{anchor, {}};
-    ComPtr<IFolderView2> folder;
-    if (FAILED(view.As(&folder))) return std::nullopt;
+    ComPtr<IFolderView> folder;
+    failure = {"get folder view", view.As(&folder)};
+    if (FAILED(failure.error)) return std::nullopt;
+    ComPtr<IFolderView2> folder2;
     FOLDERVIEWMODE mode{};
     int iconSize{};
-    if (FAILED(folder->GetViewModeAndIconSize(&mode, &iconSize))) iconSize = 32;
+    if (FAILED(folder.As(&folder2)) || FAILED(folder2->GetViewModeAndIconSize(&mode, &iconSize))) {
+        iconSize = 32;
+    }
     iconSize = std::clamp(iconSize, 16, 256);
     int count{};
-    if (FAILED(folder->ItemCount(SVGIO_ALLVIEW, &count))) return std::nullopt;
+    failure = {"count desktop items", folder->ItemCount(SVGIO_ALLVIEW, &count)};
+    if (FAILED(failure.error)) return std::nullopt;
     count = std::clamp(count, 0, 4096);
     IconScan scan{anchor, {}};
     scan.icons.reserve(static_cast<std::size_t>(count));
@@ -71,9 +87,14 @@ std::optional<IconScan> scanDesktopIcons(HWND anchor) {
             FAILED(folder->GetItemPosition(reinterpret_cast<PCUITEMID_CHILD>(item), &position))) continue;
         position.x += iconSize / 2;
         position.y += iconSize / 2;
-        if (ClientToScreen(list ? list : hwnd, &position)) scan.icons.push_back({position, iconSize});
+        if (ClientToScreen(list ? list : (hwnd ? hwnd : anchor), &position)) {
+            scan.icons.push_back({position, iconSize});
+        }
     }
-    if (count > 0 && scan.icons.empty()) return std::nullopt;
+    if (count > 0 && scan.icons.empty()) {
+        failure = {"read item positions", E_FAIL};
+        return std::nullopt;
+    }
     return scan;
 }
 
@@ -143,7 +164,7 @@ struct IconScanner::State {
 
 IconScanner::IconScanner() : state_(std::make_shared<State>()),
     worker_([state = state_](std::stop_token stop) {
-        const HRESULT initialized = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         if (FAILED(initialized)) return;
         CoEnableCallCancellation(nullptr);
         while (!stop.stop_requested()) {

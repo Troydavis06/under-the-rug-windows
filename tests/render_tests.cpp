@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
@@ -47,6 +48,36 @@ void checkMaterials() {
     renderer.draw(cloth, {400, 300, 500, 350}, 1, rug::Material::oat, false);
     require(renderer.fabric().pixels.size() == 50 * 100, "cropped surface size");
     require(renderer.shadow().pixels.empty(), "disable shadows did not clear the shadow layer");
+}
+
+void benchmark() {
+    using Clock = std::chrono::steady_clock;
+    rug::Cloth cloth({1580, 910}, {950, 617});
+    const std::array bumps{rug::Bump{{700, 440}, 55, 28}, rug::Bump{{810, 550}, 45, 19}};
+    cloth.setGround(bumps);
+    cloth.beginGrab(0, {590, 300, 112});
+    rug::Renderer renderer;
+    // Warm the material cache and scratch buffers before timing active frames.
+    constexpr auto quality = rug::RenderQuality::interactive;
+    renderer.draw(cloth, {0, 0, 3160, 1820}, 2.0f, rug::Material::garnet, true, quality);
+    double physics{}, rendering{};
+    constexpr int frames = 36;
+    for (int frame = 0; frame < frames; ++frame) {
+        const float phase = static_cast<float>(frame) / frames;
+        cloth.moveGrab({590.0f + phase * 320.0f, 300.0f + phase * 85.0f, 112.0f + phase * 30.0f});
+        const auto start = Clock::now();
+        cloth.step();
+        const auto drewAt = Clock::now();
+        renderer.draw(cloth, {0, 0, 3160, 1820}, 2.0f, rug::Material::garnet, true, quality);
+        const auto end = Clock::now();
+        physics += std::chrono::duration<double, std::milli>(drewAt - start).count();
+        rendering += std::chrono::duration<double, std::milli>(end - drewAt).count();
+        require(!renderer.fabric().pixels.empty() && cloth.stretch() < 1.5f,
+            "high-DPI moving cloth became invalid");
+    }
+    std::cout << "200% DPI, moving 950 DIP rug, " << frames << " frames: "
+        << physics / frames << " ms physics, " << rendering / frames << " ms render per frame\n";
+    require(physics / frames < 100 && rendering / frames < 220, "active frame performance regression");
 }
 
 void writePreview(const char* path) {
@@ -122,6 +153,10 @@ void writePreview(const char* path) {
 
 int main(int argc, char** argv) {
     try {
+        if (argc == 2 && std::string_view(argv[1]) == "--benchmark") {
+            benchmark();
+            return 0;
+        }
         checkMaterials();
         if (argc == 3 && std::string_view(argv[1]) == "--preview") writePreview(argv[2]);
         std::cout << "Fabric materials, fringe, shadow softness, DPI and crop checks passed\n";

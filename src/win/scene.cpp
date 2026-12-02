@@ -79,6 +79,7 @@ LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
         grabHeight_ = std::max(94.0f, hit->height + 48.0f);
         grabOffset_ = project(cloth_.particles()[hit->particle].position) - at;
         cloth_.beginGrab(hit->particle, unproject(at + grabOffset_, grabHeight_));
+        grabButton_ = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
         SetCapture(hwnd);
         wake();
         return 0;
@@ -121,7 +122,7 @@ void Scene::wake() {
 bool Scene::tick(int steps) {
     if (cloth_.grabbed()) {
         POINT cursor{};
-        if (!(GetAsyncKeyState(VK_LBUTTON) & 0x8000) || !GetCursorPos(&cursor)) endGrab();
+        if (!(GetAsyncKeyState(grabButton_) & 0x8000) || !GetCursorPos(&cursor)) endGrab();
         else cloth_.moveGrab(unproject(local(cursor) + grabOffset_, grabHeight_));
     }
     if (!active() || steps <= 0) return true;
@@ -137,7 +138,7 @@ bool Scene::tick(int steps) {
 bool Scene::draw() {
     const auto work = monitor_.work;
     renderer_.draw(cloth_, {0, 0, work.right - work.left, work.bottom - work.top}, scale_,
-        material_, shadows_);
+        material_, shadows_, active() ? RenderQuality::interactive : RenderQuality::full);
     const auto upload = [work](LayeredWindow& window, const Image& image) {
         const auto b = image.bounds;
         return !b.empty() && window.present({work.left + b.left, work.top + b.top,

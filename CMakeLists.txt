@@ -19,6 +19,8 @@ if(BUILD_TESTING)
     target_link_libraries(render_tests PRIVATE rug_core)
     add_test(NAME render COMMAND render_tests)
     set_tests_properties(render PROPERTIES TIMEOUT 30)
+    add_test(NAME performance COMMAND render_tests --benchmark)
+    set_tests_properties(performance PROPERTIES TIMEOUT 30)
 endif()
 
 if(WIN32)
@@ -47,7 +49,11 @@ if(WIN32)
         add_test(NAME desktop COMMAND desktop_tests)
         add_test(NAME explorer_icons COMMAND desktop_tests --shell)
         add_test(NAME application COMMAND UnderTheRug --smoke-test)
-        set_tests_properties(desktop explorer_icons application PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 15)
+        add_test(NAME explorer_application COMMAND UnderTheRug --shell-smoke-test)
+        set_tests_properties(desktop explorer_icons application explorer_application
+            PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 15)
+        set_tests_properties(overlay explorer_overlay application explorer_application
+            PROPERTIES RESOURCE_LOCK desktop_windows)
     endif()
 endif()
 

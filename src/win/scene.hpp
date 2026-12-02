@@ -40,7 +40,7 @@ private:
     std::vector<Bump> bumps_;
     Vec2 grabOffset_;
     float grabHeight_{}, angle_{};
-    int quietFrames_{};
+    int quietFrames_{}, grabButton_{VK_LBUTTON};
     Material material_;
     bool shadows_, placed_{}, ready_{}, shadowReady_{};
     LayeredWindow layer_, shadowLayer_;
