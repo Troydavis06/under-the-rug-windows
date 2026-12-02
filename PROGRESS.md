@@ -14,6 +14,12 @@
 * The same 200% DPI workload measured 1.96 ms physics and 7.97 ms render per frame. Swept tests approximate impact for bounded substeps. They do not supply the mathematical guarantees of an implicit barrier solver.
 * Next phase is `phase/icon-positioning`, starting with native layout observations and a persistent, explicit stacking model.
 
+### Icon positioning
+
+* A standalone ListView accepted two items at the same pixel with arrangement off. The live Explorer view reported auto-arrange off and snap-to-grid on. This confirms native control capability in isolation and separate Shell layout policy without changing the user's configuration or icon positions.
+* Added DPI/display coordinate mapping and a versioned layout codec with explicit back-to-front order. Verified exact overlap survives serialization, malformed layouts are rejected, and stable identifiers are available from live Explorer.
+* Next phase is `phase/desktop-icon-management`, which will render the separate surfaces and delegate item operations back to the Shell.
+
 ## Research and architecture
 
 * Inspected upstream commit `69af7610163ee8548fa775940c8b8c3676686d79`, including the license, desktop window and icon scanner, simulation, and Metal shaders.

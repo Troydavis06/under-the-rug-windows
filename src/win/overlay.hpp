@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace rug::win {
@@ -13,6 +14,7 @@ struct Monitor {
     RECT work{};
     UINT dpi{96};
     bool primary{};
+    std::wstring device{};
 };
 
 std::vector<Monitor> monitors();

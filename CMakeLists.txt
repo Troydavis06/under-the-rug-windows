@@ -29,10 +29,10 @@ endif()
 
 if(WIN32)
     enable_language(RC)
-    add_library(rug_win STATIC src/win/overlay.cpp src/win/desktop.cpp src/win/settings.cpp)
+    add_library(rug_win STATIC src/win/overlay.cpp src/win/desktop.cpp src/win/icon_layout.cpp src/win/settings.cpp)
     target_include_directories(rug_win PUBLIC src)
     target_compile_definitions(rug_win PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
-    target_link_libraries(rug_win PUBLIC rug_core user32 gdi32 shcore shell32 advapi32 ole32 uuid)
+    target_link_libraries(rug_win PUBLIC rug_core user32 gdi32 shcore shell32 advapi32 ole32 uuid comctl32)
 
     add_executable(UnderTheRug WIN32 src/win/main.cpp src/win/scene.cpp src/win/app.rc)
     target_link_libraries(UnderTheRug PRIVATE rug_win rug_core)

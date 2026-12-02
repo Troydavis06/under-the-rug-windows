@@ -12,6 +12,7 @@ namespace rug::win {
 struct Icon {
     POINT center{};
     int size{};
+    std::wstring identity{};
 };
 
 struct IconScan {
@@ -26,7 +27,10 @@ struct IconScanFailure {
 
 // A null result means Explorer failed to answer. An empty result means it replied
 // and there are no visible icons.
-std::optional<IconScan> scanDesktopIcons(HWND anchor, IconScanFailure* failure = nullptr);
+HWND nativeIconWindow(HWND anchor);
+std::optional<DWORD> nativeIconFlags();
+std::optional<IconScan> scanDesktopIcons(HWND anchor, IconScanFailure* failure = nullptr,
+    bool readIdentities = false);
 std::vector<Bump> monitorBumps(const Monitor& monitor, std::span<const Icon> icons);
 Vec2 rugPlacement(Vec2 area, Vec2 size, std::span<const Bump> bumps);
 
