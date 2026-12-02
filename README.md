@@ -1,28 +1,51 @@
 # Under the Rug for Windows
 
-A woven rug sits on your Windows desktop and drapes over the icons underneath. Grab a corner or the middle, pull it across the desktop, and let it settle.
+**Give your Windows desktop a woven rug.** Peel back a corner to find the icons underneath, fold it over itself, or drag it across the desktop and watch it settle.
 
-## Install and use
+[**Download for Windows (x64)**](https://github.com/Troydavis06/under-the-rug-windows/releases/download/v1.1.0/UnderTheRug-Windows-1.1.0-x64.zip) · [Release notes and SHA-256](https://github.com/Troydavis06/under-the-rug-windows/releases/tag/v1.1.0) · [Build from source](#build-from-source)
 
-1. Download `UnderTheRug-Windows-1.1.0-x64.zip` from the [latest release](https://github.com/Troydavis06/under-the-rug-windows/releases/latest) and extract it to a folder you keep.
-2. Run `UnderTheRug.exe`. The portable build is unsigned and runs as your Windows user. It needs an interactive Explorer desktop.
-3. Drag any visible part of the rug to lift, slide, or fold it. Release the mouse to drop it. Scroll over the rug to rotate it.
-4. Right-click the rug or open its notification-area icon for the settings. Pick Garnet Kilim, Indigo Loom, or Oat Herringbone, change the size, toggle icon bumps or shadows, or switch to the primary display only.
-5. Choose **Quit Under the Rug** from the tray menu, or run `UnderTheRug.exe --quit`. To uninstall, quit and remove the extracted folder. The optional setting value is under `HKCU\Software\UnderTheRug`.
+![Three rugs rendered by the app. Garnet Kilim has one corner folded back, alongside Indigo Loom and Oat Herringbone.](docs/images/road-rug-preview.png)
 
-The rug covers only the part of the desktop it occupies. Click outside its fabric, or use **Hide rug** to reach icons underneath. **Reset placement** returns it to the desktop icon cluster, when available. Size, material, visibility, shadows, icon bumps, and display scope are saved per user.
+*Garnet Kilim, Indigo Loom, and Oat Herringbone. Rendered by the app.*
 
-Choose **Arrange icons freely** from the tray menu to use the optional icon layer. Drag icons to place or overlap them. Ctrl-click to select multiple items, use Tab or the arrow keys to navigate, and double-click or press Enter to open an item. Right-click for Windows Shell actions. F2 renames the selected item, Delete invokes the Shell's delete command, and Alt-drag starts a Windows file drag. Ordinary dragging changes the layout only. The layer stays usable when the rug is hidden.
+## Quick start
 
-Choose **Restore Explorer icons** to return to your native desktop layout. Road Rug saves its own positions under `HKCU\Software\UnderTheRug` and temporarily hides the native icon list while its custom layer is active. A separate process restores native visibility if the app exits unexpectedly.
+1. Download and extract the ZIP to a folder you want to keep.
+2. Run `UnderTheRug.exe` and press <kbd>Win</kbd> + <kbd>D</kbd> to see your desktop.
+3. Drag any visible part of the rug. Right-click the rug or open its notification-area icon to pick a fabric, change its size, hide it, or quit.
 
-Turn on **Resize handles** and drag a corner or an edge. Turn off **Lock aspect ratio** to adjust width and height independently. Ctrl+wheel over the rug scales it without opening the menu. **Rug size** includes presets, **Fit to display**, and an exact width and height dialog. Custom dimensions are saved per display.
+The app runs behind ordinary windows, above your desktop icons. Click anywhere outside the fabric to interact with the desktop. Choose **Hide rug** to reach icons under it or **Reset placement** to bring the rug back over an icon cluster.
 
-Hold Shift while dragging a fold to lower it. Scrolling over the rug rotates its current shape, including any folds.
+## Make it yours
 
-## Build and test
+### Lift, fold, and turn
 
-Use Windows 10 or 11 x64, Visual Studio 2022 with **Desktop development with C++**, a Windows 10 or 11 SDK, and CMake 3.21 or newer. Run these commands from the repository in a Visual Studio Developer PowerShell.
+| Gesture | What it does |
+| --- | --- |
+| Drag the fabric | Lift a corner, fold the rug, or slide it across the desktop |
+| <kbd>Shift</kbd> + drag | Lower the fold while you hold it |
+| Scroll | Turn the rug in its current shape |
+| <kbd>Ctrl</kbd> + scroll | Scale the rug up or down |
+
+Choose a fabric in the menu, toggle soft shadows and icon bumps, or switch between one rug per display and a rug on the primary display only.
+
+### Arrange desktop icons freely
+
+Enable **Arrange icons freely** in the tray menu. Drag icons anywhere on the desktop, including on top of other icons. The app remembers their positions and stacking order, and you can still use the icon layer while the rug is hidden.
+
+- <kbd>Ctrl</kbd> + click selects multiple items. <kbd>Tab</kbd> and the arrow keys move the selection.
+- Double-click or press <kbd>Enter</kbd> to open an item. Right-click for its Windows Shell menu.
+- <kbd>F2</kbd> renames an item. <kbd>Delete</kbd> invokes the Shell's delete action. <kbd>Alt</kbd> + drag starts a Windows file drag.
+
+Ordinary dragging changes the visual layout only. Choose **Restore Explorer icons** to return to your original desktop arrangement. A separate watcher restores the native icon view if the app exits unexpectedly.
+
+### Resize without clearing a fold
+
+Turn on **Resize handles** and drag a corner or edge. Turn off **Lock aspect ratio** to adjust width and height separately. The **Rug size** menu includes presets, **Fit to display**, and exact width and height in device-independent pixels. Custom dimensions are saved per display.
+
+## Build from source
+
+Use Visual Studio 2022 with **Desktop development with C++**, a Windows 10 or 11 SDK, and CMake 3.21 or newer. Run the following in a Visual Studio Developer PowerShell from the repository.
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -31,26 +54,32 @@ ctest --test-dir build -C Release --output-on-failure
 .\build\Release\UnderTheRug.exe
 ```
 
-Run CTest from an interactive Explorer desktop to include the four live Windows Shell checks. The icon-mode check temporarily replaces the visible icon layer and checks that the original positions and visibility return. The remaining checks use simulated input, disposable files, and controlled Win32 windows. To recreate the offscreen fabric preview, run `build\Release\render_tests.exe --preview build\render-preview.bmp`.
+Run CTest in an interactive Explorer session to include the live Shell checks. The icon-mode test temporarily replaces the icon layer and verifies that native visibility and positions return. The 1.1.0 release passed all 14 tests in Release and AddressSanitizer builds. [Validation record](https://github.com/Troydavis06/under-the-rug-windows/blob/main/PROGRESS.md)
 
-To produce the portable ZIP and SHA-256 checksum, run CPack from the same shell.
+<details>
+<summary>Build a portable ZIP or regenerate the preview</summary>
 
 ```powershell
 cpack --config build/CPackConfig.cmake -C Release -B dist
-Get-FileHash dist/UnderTheRug-Windows-1.1.0-x64.zip -Algorithm SHA256
+.\build\Release\render_tests.exe --preview build\render-preview.bmp
 ```
 
-## Current limits
+CPack writes the ZIP and its SHA-256 checksum to `dist`.
 
-* The release targets x64 and was exercised on Windows 11. Windows 10 and ARM64 were outside the live test matrix.
-* Each display has an independent rug. Dragging stops at that display's work-area edge.
-* Icon bump positions come from Explorer and represent approximate icon shapes. Explorer's desktop window hierarchy can vary with alternate shells and third-party desktop managers.
-* The custom layer depends on Explorer's desktop icon list, and Shell extensions control which verbs and drop targets are available for each item.
-* Explorer restart recovery was exercised with a replacement desktop window and a simulated notification. The watchdog was also checked with a terminated test owner. The live test verifies Explorer attachment, folded resizing over overlapping icons, tray registration, and restoration. A full Explorer restart and physical monitor hot-plug were outside the test matrix.
-* The solver uses swept contact estimates and bounded stepping. Extreme compression or rapid motion can still create small transient intersections.
+</details>
 
-## Attribution
+## Compatibility and limits
 
-This independent Windows adaptation was inspired by **siliconbag (Artem)**, creator of the original macOS Under the Rug. The original project is MIT-licensed, copyright © 2026 siliconbag. The Windows implementation and woven patterns are original to this edition. [Original project](https://github.com/siliconbag/under-the-rug) · [Original MIT notice](https://github.com/siliconbag/under-the-rug/blob/69af7610163ee8548fa775940c8b8c3676686d79/LICENSE)
+- The portable ZIP is unsigned and targets x64 Windows with an interactive Explorer desktop. Live testing used Windows 11. Windows 10 and ARM64 were outside that test matrix.
+- Each display has its own rug. Movement stops at the display's work-area edge. Icon bumps approximate the shape of desktop items.
+- The optional icon layer depends on Explorer's desktop icon view. Installed Shell handlers determine item commands and drop targets.
+- Explorer recovery was tested with replacement windows and a terminated test process. A full Explorer restart and physical display hot-plug remain unverified.
+- Extreme compression or rapid movement can still cause brief intersections in the cloth.
 
-This edition is distributed under the [MIT License](LICENSE). See [Research](RESEARCH.md), [Architecture](ARCHITECTURE.md), and [Development progress](PROGRESS.md) for design decisions and validation results.
+To quit, use **Quit Under the Rug** or run `UnderTheRug.exe --quit`. To uninstall, quit and delete the extracted folder. Per-user settings are stored under `HKCU\Software\UnderTheRug`.
+
+## Project notes and credits
+
+The Windows edition uses C++20, Win32 layered windows, a software renderer, and an XPBD cloth solver. [Architecture](https://github.com/Troydavis06/under-the-rug-windows/blob/main/ARCHITECTURE.md) · [Upstream research](https://github.com/Troydavis06/under-the-rug-windows/blob/main/RESEARCH.md) · [Improvement research](https://github.com/Troydavis06/under-the-rug-windows/blob/main/RESEARCH_IMPROVEMENTS.md) · [Technical design](https://github.com/Troydavis06/under-the-rug-windows/blob/main/TECHNICAL_DESIGN.md)
+
+This independent Windows adaptation was inspired by **siliconbag (Artem)**, creator of the original macOS project. The original is MIT-licensed, copyright (c) 2026 siliconbag. The Windows implementation and woven patterns are original to this edition. [Original project](https://github.com/siliconbag/under-the-rug) · [Original MIT notice](https://github.com/siliconbag/under-the-rug/blob/69af7610163ee8548fa775940c8b8c3676686d79/LICENSE) · [Windows edition license](LICENSE)

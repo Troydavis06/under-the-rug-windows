@@ -100,6 +100,7 @@ if(WIN32)
 
     install(TARGETS UnderTheRug RUNTIME DESTINATION .)
     install(FILES README.md LICENSE DESTINATION .)
+    install(FILES docs/images/road-rug-preview.png DESTINATION docs/images)
 
     string(TOLOWER "${CMAKE_GENERATOR_PLATFORM}" rug_package_arch)
     if(NOT rug_package_arch)
