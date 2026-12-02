@@ -43,6 +43,7 @@ public:
 
 private:
     int width_{}, height_{};
+    bool hasBumps_{};
     std::vector<float> values_;
 };
 

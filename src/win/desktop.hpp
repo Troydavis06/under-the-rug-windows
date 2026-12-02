@@ -19,9 +19,14 @@ struct IconScan {
     std::vector<Icon> icons;
 };
 
+struct IconScanFailure {
+    const char* operation{"none"};
+    HRESULT error{S_OK};
+};
+
 // A null result means Explorer failed to answer. An empty result means it replied
 // and there are no visible icons.
-std::optional<IconScan> scanDesktopIcons(HWND anchor);
+std::optional<IconScan> scanDesktopIcons(HWND anchor, IconScanFailure* failure = nullptr);
 std::vector<Bump> monitorBumps(const Monitor& monitor, std::span<const Icon> icons);
 Vec2 rugPlacement(Vec2 area, Vec2 size, std::span<const Bump> bumps);
 

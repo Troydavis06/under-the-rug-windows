@@ -32,6 +32,15 @@
 * MSVC Release build passed. Five tests passed, including material selection, fringe alpha, shadow penumbra, clipping, 150% DPI rendering and application smoke. Two Explorer checks skipped.
 * Generated and inspected an offscreen composite of all three materials, including a lifted Garnet fold. The preview is reproducible with `build\Release\render_tests.exe --preview build\render-preview.bmp`.
 
+## Testing and optimization
+
+* Verified native alpha hit-through, app window occlusion, and GDI resource cleanup across 50 window lifetimes and 200 bitmap submissions. The application test exercises losing its desktop anchor and receiving a simulated `TaskbarCreated` with a replacement anchor.
+* Fixed desktop band placement when the shell anchor moves, and corrected a remote Explorer view call that returned `RPC_E_CANTCALLOUT_ININPUTSYNCCALL`. Shell item positions use `IFolderView` and the discovered desktop window hierarchy.
+* The dedicated live Explorer run passed layer placement, icon lookup and application startup/shutdown on a Windows 11 desktop with two displays and 109 Explorer items. The managed sandbox exercised the six independent tests and skipped the three that require Explorer.
+* Reduced active 200% DPI rendering from about 51 ms to about 8 ms per frame in a 36-frame benchmark. Physics took about 1 ms per step. The settled frame uses native-resolution rendering.
+* AddressSanitizer passed the runnable checks with no reported memory errors. A live Explorer process restart and a physical display hot-plug were outside the test run. Reattachment and mixed-DPI coordinate conversion passed their automated checks.
+* GitHub initially selected the first pushed phase as its default branch. Changed the default to `main`.
+
 ## Next phase
 
-Exercise resource lifetimes, runtime performance, overlay recovery and high-DPI rendering on `phase/testing-optimization`. Then build and verify the release ZIP.
+Build and verify the release archive on `phase/release-packaging`, then merge and publish the validated release from `main`.

@@ -16,14 +16,23 @@ int main(int argc, char** argv) {
             std::cout << "Explorer desktop unavailable\n";
             return 77;
         }
-        if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
-        const auto scan = scanDesktopIcons(host);
+        if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+        IconScanFailure failure;
+        const auto scan = scanDesktopIcons(host, &failure);
         CoUninitialize();
         if (!scan || scan->anchor != host) {
-            std::cerr << "Could not query the Explorer desktop view\n";
+            std::cerr << "Could not query Explorer: " << failure.operation << " (0x" <<
+                std::hex << static_cast<unsigned long>(failure.error) << ")\n";
             return 1;
         }
-        std::cout << "Read Explorer icon geometry for " << scan->icons.size() << " desktop items\n";
+        std::size_t placed{};
+        for (const auto& display : monitors()) placed += monitorBumps(display, scan->icons).size();
+        if (!scan->icons.empty() && placed == 0) {
+            std::cerr << "Desktop item positions fell outside every display work area\n";
+            return 1;
+        }
+        std::cout << "Read Explorer icon geometry for " << scan->icons.size()
+            << " desktop items, " << placed << " inside display work areas\n";
         return 0;
     }
 

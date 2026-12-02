@@ -23,15 +23,40 @@ BOOL CALLBACK collectMonitor(HMONITOR handle, HDC, LPRECT, LPARAM data) {
     return TRUE;
 }
 
+struct DesktopSearch {
+    DWORD pid;
+    HWND found{};
+};
+
 BOOL CALLBACK findDesktopView(HWND hwnd, LPARAM data) {
+    auto& search = *reinterpret_cast<DesktopSearch*>(data);
+    DWORD pid{};
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != search.pid) return TRUE;
     wchar_t name[32]{};
     GetClassNameW(hwnd, name, static_cast<int>(std::size(name)));
     if ((!lstrcmpW(name, L"WorkerW") || !lstrcmpW(name, L"Progman")) &&
         IsWindowVisible(hwnd) && FindWindowExW(hwnd, nullptr, L"SHELLDLL_DefView", nullptr)) {
-        *reinterpret_cast<HWND*>(data) = hwnd;
+        search.found = hwnd;
         return FALSE;
     }
     return TRUE;
+}
+
+HWND visibleAbove(HWND hwnd) {
+    for (int visited = 0; hwnd && visited < 4096; ++visited) {
+        hwnd = GetWindow(hwnd, GW_HWNDPREV);
+        if (IsWindowVisible(hwnd)) return hwnd;
+    }
+    return nullptr;
+}
+
+bool orderedAbove(HWND anchor, std::span<const HWND> frontToBack) {
+    for (auto it = frontToBack.rbegin(); it != frontToBack.rend(); ++it) {
+        anchor = visibleAbove(anchor);
+        if (anchor != *it) return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -43,27 +68,26 @@ std::vector<Monitor> monitors() {
 }
 
 HWND desktopAnchor() {
-    HWND result{};
-    EnumWindows(findDesktopView, reinterpret_cast<LPARAM>(&result));
-    if (result) return result;
     const HWND shell = GetShellWindow();
+    DWORD shellPid{};
+    if (!shell || !GetWindowThreadProcessId(shell, &shellPid) || !shellPid) return nullptr;
+    DesktopSearch search{shellPid};
+    EnumWindows(findDesktopView, reinterpret_cast<LPARAM>(&search));
+    if (search.found) return search.found;
     return IsWindowVisible(shell) ? shell : nullptr;
 }
 
 bool placeAbove(HWND anchor, std::span<const HWND> frontToBack) {
-    if (!anchor || !IsWindow(anchor)) return false;
-    HWND previous = GetWindow(anchor, GW_HWNDPREV);
-    for (auto it = frontToBack.rbegin(); it != frontToBack.rend() && *it == previous; ++it) {
-        if (!IsWindowVisible(*it)) break;
-        previous = GetWindow(previous, GW_HWNDPREV);
-        if (it + 1 == frontToBack.rend()) return true;
-    }
-    previous = GetWindow(anchor, GW_HWNDPREV);
+    if (!IsWindowVisible(anchor)) return false;
+    if (orderedAbove(anchor, frontToBack)) return true;
+    HWND previous = visibleAbove(anchor);
     while (previous && std::ranges::find(frontToBack, previous) != frontToBack.end()) {
-        previous = GetWindow(previous, GW_HWNDPREV);
+        previous = visibleAbove(previous);
     }
     if (!previous || (GetWindowLongPtrW(previous, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
-        previous = HWND_NOTOPMOST;
+        // HWND_NOTOPMOST is a no-op for a window already in the normal band.
+        // HWND_TOP moves a non-topmost window to the front of that band.
+        previous = HWND_TOP;
     }
     constexpr UINT flags = SWP_NOACTIVATE | SWP_NOSIZE | SWP_NOMOVE |
         SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
@@ -71,7 +95,7 @@ bool placeAbove(HWND anchor, std::span<const HWND> frontToBack) {
         if (!SetWindowPos(window, previous, 0, 0, 0, 0, flags)) return false;
         previous = window;
     }
-    return true;
+    return IsWindowVisible(anchor) && orderedAbove(anchor, frontToBack);
 }
 
 LayeredWindow::~LayeredWindow() {
@@ -133,9 +157,9 @@ bool LayeredWindow::present(RECT bounds, std::span<const std::uint32_t> pixels) 
     const auto height = static_cast<std::int64_t>(bounds.bottom) - bounds.top;
     if (!handle_ || width <= 0 || height <= 0 || width > 16384 || height > 16384 ||
         pixels.size() != static_cast<std::size_t>(width * height)) return false;
-    if (!reserve(static_cast<int>(width), static_cast<int>(height))) return false;
     // Flush submissions that may still reference this selected GDI bitmap.
     GdiFlush();
+    if (!reserve(static_cast<int>(width), static_cast<int>(height))) return false;
     const auto rowBytes = static_cast<std::size_t>(width) * sizeof(pixels_[0]);
     for (std::int64_t y = 0; y < height; ++y) {
         std::memcpy(pixels_ + y * stride_, pixels.data() + y * width, rowBytes);

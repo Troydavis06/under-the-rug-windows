@@ -42,6 +42,8 @@ Ground::Ground(Vec2 area)
       values_(static_cast<std::size_t>(width_) * height_) {}
 
 void Ground::set(std::span<const Bump> bumps) {
+    hasBumps_ = !bumps.empty();
+    if (!hasBumps_) return;
     std::ranges::fill(values_, 0.0f);
     for (const Bump& bump : bumps) {
         if (bump.radius <= 0 || bump.height <= 0) continue;
@@ -62,6 +64,7 @@ void Ground::set(std::span<const Bump> bumps) {
 }
 
 float Ground::height(Vec2 at) const {
+    if (!hasBumps_) return 0.0f;
     const float x = std::clamp(at.x / cellSize, 0.0f, static_cast<float>(width_ - 1));
     const float y = std::clamp(at.y / cellSize, 0.0f, static_cast<float>(height_ - 1));
     const int ix = std::min(static_cast<int>(x), width_ - 2);
@@ -201,7 +204,7 @@ void Cloth::substep(float dt) {
         const auto p = particles_[i].position;
         auto v = (p - previous_[i]) * (1.0f / dt);
         if (p.z <= ground_.height(xy(p)) + thickness * 0.5f + 0.005f) {
-            const float lateral = std::hypot(v.x, v.y);
+            const float lateral = std::sqrt(v.x * v.x + v.y * v.y);
             const float friction = lateral > 0.0f
                 ? std::max(0.0f, 1.0f - gravity * dt * 0.64f / lateral) : 0.0f;
             v = {v.x * friction, v.y * friction, std::max(v.z, 0.0f)};
