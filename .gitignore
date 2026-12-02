@@ -1,0 +1,5 @@
+/build/
+/dist/
+/.upstream-reference/
+/.vs/
+/CMakeUserPresets.json
