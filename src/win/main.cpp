@@ -115,7 +115,7 @@ private:
         fixture_ = fixtureWindow();
         if (fixture_) SendMessageW(window_, taskbarCreated_, 0, 0);
         recovered_ = hidden && ordered_ && !windows_.empty() &&
-            GetWindow(fixture_, GW_HWNDPREV) == windows_.back();
+            orderedAbove(fixture_, windows_);
         if (!recovered_) {
             std::fprintf(stderr, "Desktop recovery: former layer hidden=%d new layer ordered=%d windows=%zu\n",
                 hidden, ordered_, windows_.size());

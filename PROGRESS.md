@@ -1,5 +1,12 @@
 # Development progress
 
+## Road Rug improvements
+
+* Inspected the solver, rasterizer, Scene input and sizing, Explorer scanner, layer ownership, settings, and existing tests. Recorded alternatives and acceptance criteria in [RESEARCH_IMPROVEMENTS.md](RESEARCH_IMPROVEMENTS.md) and [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md).
+* Baseline benchmark at 200% DPI averaged 0.98 ms physics and 8.48 ms rendering per frame.
+* The interactive baseline exposed two brittle test assertions that treated hidden intervening HWNDs as visible occluders. Aligned the tests with the production visible-window order check.
+* Next phase is `phase/self-collision`, followed by icon positioning, desktop icon management, rug resizing, visual polish, and integration testing.
+
 ## Research and architecture
 
 * Inspected upstream commit `69af7610163ee8548fa775940c8b8c3676686d79`, including the license, desktop window and icon scanner, simulation, and Metal shaders.
