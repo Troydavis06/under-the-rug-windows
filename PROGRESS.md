@@ -19,6 +19,13 @@
 * Replaced the overlay preview with a primary-monitor cloth scene that sleeps after settling. The depth-tested render and picker share the same camera projection.
 * MSVC Release build and the cloth and synthetic overlay tests passed. The cloth regression steps through 990 frames and checks stretch, floor and icon penetration, folding, pointer lift, finite state and settling. The live Explorer check skipped.
 
+## Desktop integration
+
+* Added independent per-monitor scenes, negative-origin and DPI coordinate conversion, work-area clipping, and window repair on Explorer and display changes. The app restores its notification icon on `TaskbarCreated`.
+* A cancelable worker queries Explorer through the Shell COM view. Icon geometry becomes a collision field and selects an initial rug position over a cluster where possible.
+* Added tray controls, size presets, display scope, hide/show, reset, rotation, per-user settings, a single-instance guard, and graceful shutdown.
+* MSVC Release build and four runnable tests passed, including starting the actual executable, rendering animated overlay frames against a controlled window, and closing it. Two Explorer checks skipped because this desktop has no Explorer shell.
+
 ## Next phase
 
-Connect Shell icon positions, per-monitor scenes, notifications and tray settings on `phase/desktop-integration`. Visual polish, testing and optimization, and release packaging follow.
+Implement original woven materials, a click-through shadow, and image validation on `phase/visual-polish`. Testing and optimization and release packaging follow.
