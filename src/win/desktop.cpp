@@ -47,7 +47,22 @@ ComPtr<IShellView> desktopView(IconScanFailure& failure) {
 
 } // namespace
 
-std::optional<IconScan> scanDesktopIcons(HWND anchor, IconScanFailure* diagnostic) {
+HWND nativeIconWindow(HWND anchor) {
+    if (!anchor) return nullptr;
+    const HWND view = FindWindowExW(anchor, nullptr, L"SHELLDLL_DefView", nullptr);
+    return view ? FindWindowExW(view, nullptr, WC_LISTVIEWW, nullptr) : nullptr;
+}
+
+std::optional<DWORD> nativeIconFlags() {
+    IconScanFailure failure;
+    const auto view = desktopView(failure);
+    ComPtr<IFolderView2> folder;
+    DWORD flags{};
+    if (view && SUCCEEDED(view.As(&folder)) && SUCCEEDED(folder->GetCurrentFolderFlags(&flags))) return flags;
+    return std::nullopt;
+}
+
+std::optional<IconScan> scanDesktopIcons(HWND anchor, IconScanFailure* diagnostic, bool readIdentities) {
     IconScanFailure local;
     auto& failure = diagnostic ? *diagnostic : local;
     if (!anchor || !IsWindow(anchor)) {
@@ -60,7 +75,7 @@ std::optional<IconScan> scanDesktopIcons(HWND anchor, IconScanFailure* diagnosti
     // dispatches input-synchronous calls. Use the already-resolved HWND tree
     // for coordinate mapping and the documented folder interfaces for items.
     const HWND hwnd = FindWindowExW(anchor, nullptr, L"SHELLDLL_DefView", nullptr);
-    const HWND list = hwnd ? FindWindowExW(hwnd, nullptr, WC_LISTVIEWW, nullptr) : nullptr;
+    const HWND list = nativeIconWindow(anchor);
     if (list && !IsWindowVisible(list)) return IconScan{anchor, {}};
     ComPtr<IFolderView> folder;
     failure = {"get folder view", view.As(&folder)};
@@ -88,7 +103,14 @@ std::optional<IconScan> scanDesktopIcons(HWND anchor, IconScanFailure* diagnosti
         position.x += iconSize / 2;
         position.y += iconSize / 2;
         if (ClientToScreen(list ? list : (hwnd ? hwnd : anchor), &position)) {
-            scan.icons.push_back({position, iconSize});
+            std::wstring identity;
+            PWSTR name{};
+            if (readIdentities && SUCCEEDED(SHGetNameFromIDList(
+                reinterpret_cast<PCIDLIST_ABSOLUTE>(item), SIGDN_DESKTOPABSOLUTEPARSING, &name)) && name) {
+                const std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> ownedName(name, CoTaskMemFree);
+                identity = name;
+            }
+            scan.icons.push_back({position, iconSize, std::move(identity)});
         }
     }
     if (count > 0 && scan.icons.empty()) {

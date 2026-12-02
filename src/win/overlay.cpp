@@ -12,13 +12,13 @@ constexpr wchar_t overlayClass[] = L"UnderTheRug.Layer";
 
 BOOL CALLBACK collectMonitor(HMONITOR handle, HDC, LPRECT, LPARAM data) {
     auto& output = *reinterpret_cast<std::vector<Monitor>*>(data);
-    MONITORINFO info{};
+    MONITORINFOEXW info{};
     info.cbSize = sizeof(info);
     if (GetMonitorInfoW(handle, &info) && !IsRectEmpty(&info.rcWork)) {
         UINT x{}, y{};
         const UINT dpi = SUCCEEDED(GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &x, &y)) && x
             ? x : 96;
-        output.push_back({handle, info.rcWork, dpi, (info.dwFlags & MONITORINFOF_PRIMARY) != 0});
+        output.push_back({handle, info.rcWork, dpi, (info.dwFlags & MONITORINFOF_PRIMARY) != 0, info.szDevice});
     }
     return TRUE;
 }
