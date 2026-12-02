@@ -78,6 +78,30 @@ void overlappingLayers() {
     require(frontFirst == renderer.fabric().pixels, "rendering depended on triangle submission order");
 }
 
+void transparentFringe() {
+    const std::array points{Vec2{12, 12}, Vec2{65, 12}, Vec2{12, 65}};
+    const std::array faces{Triangle{0, 1, 2}, Triangle{3, 4, 5}};
+    std::array<Particle, 6> mesh{};
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        mesh[i] = {unproject(points[i], 8), {0.5f, 0.5f}};
+        mesh[i + 3] = {unproject(points[i], 20), {0, 0}};
+    }
+    const auto geometric = pick(MeshView{mesh, faces}, {20.5f, 20.5f});
+    const auto visible = pick(MeshView{mesh, faces}, {20.5f, 20.5f}, Material::garnet);
+    require(geometric && geometric->particle >= 3 && visible && visible->particle < 3,
+        "visible picking selected the transparent upper fringe");
+    Renderer mixed, base;
+    mixed.draw(MeshView{mesh, faces}, {0, 0, 80, 80}, 1, Material::garnet, false);
+    base.draw(MeshView{std::span(mesh).first(3), std::span(faces).first(1)}, {0, 0, 80, 80}, 1,
+        Material::garnet, false);
+    const auto pixel = [](const Image& image) {
+        return image.pixels[static_cast<std::size_t>(20 - image.bounds.top) * image.bounds.width() +
+            20 - image.bounds.left];
+    };
+    require(pixel(mixed.fabric()) == pixel(base.fabric()) && pixel(base.fabric()) >> 24,
+        "rasterizer and visible layer picking disagree at an open fringe");
+}
+
 void foldingGesture() {
     Cloth cloth({880, 630}, {450, 310}, 25);
     for (int i = 0; i < 38; ++i) cloth.step();
@@ -115,6 +139,7 @@ int main() {
         vertexThroughFace();
         crossingEdges();
         overlappingLayers();
+        transparentFringe();
         foldingGesture();
         std::cout << "Swept face and edge contacts, three-layer depth and repeated gestures passed\n";
     } catch (const std::exception& error) {

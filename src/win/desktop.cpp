@@ -129,7 +129,7 @@ std::vector<Bump> monitorBumps(const Monitor& monitor, std::span<const Icon> ico
         result.push_back({{static_cast<float>(icon.center.x - monitor.work.left) * scale,
             static_cast<float>(icon.center.y - monitor.work.top) * scale},
             std::clamp(size * 0.61f + 11.0f, 22.0f, 56.0f),
-            std::clamp(size * 0.53f, 13.0f, 31.0f)});
+            std::clamp(size * 0.53f, 13.0f, 31.0f) + 4.0f * static_cast<float>(std::clamp(icon.stack, 1u, 4u) - 1)});
     }
     std::ranges::sort(result, [](const Bump& a, const Bump& b) {
         if (a.center.x != b.center.x) return a.center.x < b.center.x;

@@ -151,7 +151,7 @@ LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
             return 0;
         }
         const auto at = local(mouse);
-        const auto hit = pick(cloth_, at);
+        const auto hit = pick(cloth_, at, material_);
         if (!hit) return 0;
         placed_ = true;
         grabHeight_ = std::max(94.0f, hit->height + 48.0f);
@@ -188,9 +188,10 @@ LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
             adjustSize(std::pow(1.13f, static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA));
         } else if (!cloth_.grabbed() && !resizeHandle_) {
             placed_ = true;
-            angle_ = std::remainder(angle_ + static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) *
-                (std::numbers::pi_v<float> / (WHEEL_DELTA * 12.0f)), 2 * std::numbers::pi_v<float>);
-            cloth_.reset(cloth_.center(), angle_, 24.0f);
+            const float turn = static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) *
+                (std::numbers::pi_v<float> / (WHEEL_DELTA * 12.0f));
+            cloth_.rotate(turn);
+            angle_ = std::remainder(angle_ + turn, 2 * std::numbers::pi_v<float>);
             wake();
         }
         return 0;
@@ -229,11 +230,17 @@ Vec2 Scene::handleCenter(ResizeDirection direction) const {
 std::optional<ResizeDirection> Scene::handleAt(POINT screen) const {
     if (!handlesReady_) return {};
     const auto at = local(screen) * scale_;
+    std::optional<ResizeDirection> nearest;
+    float best = 2 * 7.0f * 7.0f * scale_ * scale_;
     for (const auto direction : handlesConfig) {
         const auto d = at - handleCenter(direction);
-        if (std::abs(d.x) <= 7.0f * scale_ && std::abs(d.y) <= 7.0f * scale_) return direction;
+        const float squared = d.x * d.x + d.y * d.y;
+        if (std::abs(d.x) <= 7.0f * scale_ && std::abs(d.y) <= 7.0f * scale_ && squared < best) {
+            best = squared;
+            nearest = direction;
+        }
     }
-    return {};
+    return nearest;
 }
 
 void Scene::beginResize(POINT screen, ResizeDirection direction) {
@@ -276,7 +283,10 @@ bool Scene::tick(int steps) {
     if (cloth_.grabbed()) {
         POINT cursor{};
         if (!(GetAsyncKeyState(grabButton_) & 0x8000) || !GetCursorPos(&cursor)) endGrab();
-        else cloth_.moveGrab(unproject(local(cursor) + grabOffset_, grabHeight_));
+        else {
+            const float height = GetAsyncKeyState(VK_SHIFT) & 0x8000 ? grabHeight_ * 0.36f : grabHeight_;
+            cloth_.moveGrab(unproject(local(cursor) + grabOffset_, height));
+        }
     }
     if (!active() || steps <= 0) return true;
     for (int step = 0; step < steps; ++step) {

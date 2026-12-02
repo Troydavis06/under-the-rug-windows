@@ -97,6 +97,7 @@ public:
     Cloth(Vec2 area, Vec2 size, int columns = 33, int rows = 0);
     void reset(Vec2 center, float angle = 0, float lift = 16);
     bool resize(Vec2 dimensions, Vec2 pivot, float angle = 0);
+    void rotate(float radians);
     void refineSpacing();
     void step();
     void setGround(std::span<const Bump> bumps) { ground_.set(bumps); }
@@ -123,6 +124,7 @@ private:
 
     void substep(float dt);
     void solve(float dt, bool reverse);
+    void transformPose(Vec2 pivot, Vec2 basisX, Vec2 basisY);
     Vec3 bounded(Vec3 at) const;
 
     Vec2 area_, size_;

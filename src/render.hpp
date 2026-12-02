@@ -28,8 +28,10 @@ enum class RenderQuality { full, interactive };
 
 Vec2 project(Vec3 position);
 Vec3 unproject(Vec2 at, float height);
-std::optional<Hit> pick(MeshView mesh, Vec2 at);
-inline std::optional<Hit> pick(const Cloth& cloth, Vec2 at) { return pick(cloth.mesh(), at); }
+std::optional<Hit> pick(MeshView mesh, Vec2 at, std::optional<Material> material = {});
+inline std::optional<Hit> pick(const Cloth& cloth, Vec2 at, std::optional<Material> material = {}) {
+    return pick(cloth.mesh(), at, material);
+}
 
 class Renderer {
 public:

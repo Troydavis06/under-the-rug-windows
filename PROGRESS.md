@@ -33,6 +33,12 @@
 * Corner and edge math, extreme dimensions, a stationary opposite corner, density changes, and an active folded resize above overlapping icon bumps passed. Win32 smoke validates the actual handle hit regions and resize path.
 * Next phase is `phase/road-rug-visual-polish`. The original `phase/visual-polish` name is retained for the existing 1.0 history.
 
+### Interaction polish
+
+* Picking now skips transparent fabric fringe and follows the visible layer. Wheel rotation transforms the current cloth and its motion, and Shift lowers a grabbed fold. Exact icon stacks create a taller collision bump.
+* Added regressions for transparent top-layer picking and rotation of a live lifted fold. Generated and inspected the folded-rug preview with all three materials. At 200% DPI the moving-rug benchmark averaged 1.94 ms physics and 8.14 ms rendering per frame.
+* Next phase is `phase/integration-testing`.
+
 ## Research and architecture
 
 * Inspected upstream commit `69af7610163ee8548fa775940c8b8c3676686d79`, including the license, desktop window and icon scanner, simulation, and Metal shaders.

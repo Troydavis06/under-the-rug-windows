@@ -13,6 +13,7 @@ struct Icon {
     POINT center{};
     int size{};
     std::wstring identity{};
+    unsigned stack{1};
 };
 
 struct IconScan {

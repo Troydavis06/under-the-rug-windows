@@ -78,6 +78,11 @@ void foldedOverIcons() {
     cloth.refineSpacing();
     require(cloth.grabbed() && cloth.size() == target && cloth.particles().front().position.z > 46,
         "resize cleared an active fold or grab");
+    const float heightBeforeTurn = cloth.particles().front().position.z;
+    cloth.rotate(0.25f);
+    require(cloth.size() == target && cloth.grabbed() &&
+        cloth.particles().front().position.z >= heightBeforeTurn - 0.001f,
+        "turning flattened or resized the live fold");
     cloth.release();
     for (int i = 0; i < 160; ++i) cloth.step();
     for (const auto& p : cloth.particles()) {
