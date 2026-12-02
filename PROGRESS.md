@@ -20,6 +20,12 @@
 * Added DPI/display coordinate mapping and a versioned layout codec with explicit back-to-front order. Verified exact overlap survives serialization, malformed layouts are rejected, and stable identifiers are available from live Explorer.
 * Next phase is `phase/desktop-icon-management`, which will render the separate surfaces and delegate item operations back to the Shell.
 
+### Desktop icon management
+
+* Added an opt-in alpha-composited icon layer with back-to-front hit testing, group selection and dragging, Shell item activation, native context actions, rename, keyboard navigation and Shell drag/drop delegation.
+* Added a watcher that owns no layout data and restores the native ListView's temporary visibility change on disable or process exit. Explorer placement and user settings are left intact.
+* The interactive smoke test verified overlap, topmost hits, Shell menu discovery, and native icon restoration after running independently of the rug. Next phase is `phase/rug-resizing`.
+
 ## Research and architecture
 
 * Inspected upstream commit `69af7610163ee8548fa775940c8b8c3676686d79`, including the license, desktop window and icon scanner, simulation, and Metal shaders.

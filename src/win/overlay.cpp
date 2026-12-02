@@ -107,17 +107,18 @@ LayeredWindow::~LayeredWindow() {
     if (dc_) DeleteDC(dc_);
 }
 
-bool LayeredWindow::create(HINSTANCE instance, bool clickThrough, OverlayEvents* events) {
+bool LayeredWindow::create(HINSTANCE instance, bool clickThrough, OverlayEvents* events, bool focusable) {
     if (handle_ || dc_) return false;
     WNDCLASSW cls{};
     cls.hInstance = instance;
     cls.lpszClassName = overlayClass;
     cls.lpfnWndProc = procedure;
+    cls.style = CS_DBLCLKS;
     cls.hCursor = LoadCursorW(nullptr, IDC_HAND);
     if (!RegisterClassW(&cls) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return false;
     dc_ = CreateCompatibleDC(nullptr);
     if (!dc_) return false;
-    const DWORD ex = WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED |
+    const DWORD ex = WS_EX_TOOLWINDOW | WS_EX_LAYERED | (focusable ? 0 : WS_EX_NOACTIVATE) |
         (clickThrough ? WS_EX_TRANSPARENT : 0);
     handle_ = CreateWindowExW(ex, overlayClass, L"Under the Rug", WS_POPUP,
         0, 0, 1, 1, nullptr, nullptr, instance, events);
@@ -180,7 +181,9 @@ LRESULT CALLBACK LayeredWindow::procedure(HWND hwnd, UINT id, WPARAM wparam, LPA
         const auto* create = reinterpret_cast<CREATESTRUCTW*>(lparam);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(create->lpCreateParams));
     }
-    if (id == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
+    if (id == WM_MOUSEACTIVATE && (GetWindowLongPtrW(hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE)) {
+        return MA_NOACTIVATE;
+    }
     if (id == WM_ERASEBKGND) return 1;
     if (auto* events = reinterpret_cast<OverlayEvents*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
         return events->message(hwnd, id, wparam, lparam);

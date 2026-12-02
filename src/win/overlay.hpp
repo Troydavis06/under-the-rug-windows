@@ -35,7 +35,7 @@ public:
     LayeredWindow(const LayeredWindow&) = delete;
     LayeredWindow& operator=(const LayeredWindow&) = delete;
 
-    bool create(HINSTANCE instance, bool clickThrough, OverlayEvents* events = nullptr);
+    bool create(HINSTANCE instance, bool clickThrough, OverlayEvents* events = nullptr, bool focusable = false);
     bool present(RECT bounds, std::span<const std::uint32_t> pixels);
     void hide() const;
     HWND handle() const { return handle_; }

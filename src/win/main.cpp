@@ -1,5 +1,8 @@
 #include "win/scene.hpp"
+#include "win/icon_guard.hpp"
+#include "win/icon_layer.hpp"
 
+#include <ole2.h>
 #include <shellapi.h>
 #include <windowsx.h>
 
@@ -24,7 +27,7 @@ constexpr UINT trayId = 1;
 
 enum Command : UINT {
     toggleRug = 100, resetRug, smallSize, mediumSize, largeSize, garnet, indigo, oat,
-    toggleShadows, toggleIcons, toggleDisplays, quit
+    toggleShadows, toggleIcons, toggleDisplays, customIcons, quit
 };
 
 bool sameDisplay(const Monitor& a, const Monitor& b) {
@@ -33,11 +36,14 @@ bool sameDisplay(const Monitor& a, const Monitor& b) {
 
 class Application {
 public:
-    Application(HINSTANCE instance, bool smoke, bool liveShell)
+    Application(HINSTANCE instance, bool smoke, bool liveShell, bool iconSmoke)
         : instance_(instance), smoke_(smoke), liveShell_(liveShell),
-          settings_(smoke ? Settings{} : loadSettings()) {}
+          iconSmoke_(iconSmoke), settings_(smoke ? Settings{} : loadSettings()) {
+        if (iconSmoke_) settings_.customIcons = true;
+    }
 
     ~Application() {
+        customLayer_.reset();
         if (trayAdded_) tray(NIM_DELETE);
         scenes_.clear();
         if (fixture_) DestroyWindow(fixture_);
@@ -94,7 +100,13 @@ private:
         refreshShell();
         if (!smoke_) return true;
         if (scenes_.empty() || !ordered_) return false;
-        if (liveShell_) return SetTimer(window_, smokeTimer, 2230, nullptr) != 0;
+        if (liveShell_) {
+            if (iconSmoke_) {
+                if (!customReady_ || !customLayer_->exerciseOverlap()) return false;
+                useCustomBumps();
+            }
+            return SetTimer(window_, smokeTimer, 2230, nullptr) != 0;
+        }
         return SetTimer(window_, recoveryTimer, 150, nullptr) && SetTimer(window_, smokeTimer, 490, nullptr);
     }
 
@@ -149,7 +161,19 @@ private:
             if (wparam == recoveryTimer && smoke_) simulateShellRestart();
             if (wparam == smokeTimer) {
                 ordered_ = orderScenes();
-                const bool integrated = liveShell_ ? scanReceived_ && trayAdded_ : recovered_;
+                bool integrated = liveShell_ ? scanReceived_ && trayAdded_ : recovered_;
+                if (iconSmoke_) {
+                    const HWND native = nativeIconWindow(anchor_);
+                    const bool wasCovered = customReady_ && native && !IsWindowVisible(native);
+                    settings_.visible = false;
+                    const bool independent = orderScenes() && !windows_.empty() &&
+                        std::ranges::none_of(scenes_, [](const auto& scene) { return IsWindowVisible(scene->window()); });
+                    customLayer_.reset();
+                    customReady_ = false;
+                    integrated = wasCovered && independent && (!!IsWindowVisible(native) == nativeInitiallyVisible_);
+                    std::fprintf(stderr, "Icon mode: covered=%d independent=%d restored=%d\n", wasCovered,
+                        independent, !!IsWindowVisible(native) == nativeInitiallyVisible_);
+                }
                 std::fprintf(stderr, "Application smoke: displays=%zu ordered=%d shell=%d frames=%u\n",
                     scenes_.size(), ordered_, integrated, animationFrames_);
                 PostQuitMessage(!ordered_ || !integrated || animationFrames_ == 0 ? 1 : 0);
@@ -168,6 +192,10 @@ private:
             }
             return 0;
         case wakeAnimation:
+            return updateTimer() ? 0 : 1;
+        case iconLayoutChanged:
+            if (customReady_ && !customLayer_->busy()) useCustomBumps();
+            ordered_ = orderScenes();
             return updateTimer() ? 0 : 1;
         case showRug:
             if (!settings_.visible) change(toggleRug);
@@ -195,18 +223,41 @@ private:
             icons_.clear();
             for (auto& scene : scenes_) scene->setIcons({});
             scanTick_ = 0;
+            nativeInitiallyVisible_ = IsWindowVisible(nativeIconWindow(current)) != 0;
         }
-        if ((!smoke_ || liveShell_) && settings_.icons && current) {
+        const bool rescan = scanTick_++ % 5 == 0;
+        if (settings_.customIcons && current) {
+            if (!customLayer_) customLayer_ = std::make_unique<IconLayer>(instance_, window_, !smoke_);
+            customReady_ = customLayer_->refresh(current, rescan);
+            if (customReady_) {
+                if (rescan || icons_.empty()) useCustomBumps();
+            } else if (!customLayer_->busy()) {
+                customLayer_->suspend();
+            }
+        } else if (customLayer_ && !customLayer_->busy()) {
+            customLayer_.reset();
+            customReady_ = false;
+        }
+        if ((!smoke_ || liveShell_) && settings_.icons && current && !customReady_) {
             if (auto scan = scanner_.take(); scan && scan->anchor == current) {
                 scanReceived_ = true;
                 icons_ = std::move(scan->icons);
                 for (auto& scene : scenes_) scene->setIcons(icons_);
             }
-            if (scanTick_++ % 5 == 0) scanner_.request(current);
+            if (rescan) scanner_.request(current);
         }
         refreshDisplays();
         ordered_ = orderScenes();
+        if (!ordered_ && customReady_ && !customLayer_->windows().empty() && !customLayer_->busy()) {
+            customLayer_->suspend();
+            customReady_ = false;
+        }
         if (!updateTimer()) PostQuitMessage(1);
+    }
+
+    void useCustomBumps() {
+        icons_ = settings_.icons ? customLayer_->icons() : std::vector<Icon>{};
+        for (auto& scene : scenes_) scene->setIcons(icons_);
     }
 
     void refreshDisplays() {
@@ -238,12 +289,20 @@ private:
 
     bool orderScenes() {
         windows_.clear();
-        if (anchor_ && settings_.visible) {
+        if (anchor_) {
             for (const auto& scene : scenes_) {
+                if (!settings_.visible) {
+                    scene->hide();
+                    continue;
+                }
                 if (const HWND hwnd = scene->window()) {
                     windows_.push_back(hwnd);
                     if (const HWND shadow = scene->shadow()) windows_.push_back(shadow);
                 }
+            }
+            if (customReady_) {
+                const auto icons = customLayer_->windows();
+                windows_.insert(windows_.end(), icons.begin(), icons.end());
             }
             if (!windows_.empty() && placeAbove(anchor_, windows_)) return true;
         }
@@ -317,6 +376,8 @@ private:
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(popup, MF_STRING | (settings_.shadows ? MF_CHECKED : 0), toggleShadows, L"Sha&dows");
         AppendMenuW(popup, MF_STRING | (settings_.icons ? MF_CHECKED : 0), toggleIcons, L"&Icon bumps");
+        AppendMenuW(popup, MF_STRING, customIcons, settings_.customIcons
+            ? L"Restore &Explorer icons" : L"Arrange icons &freely");
         AppendMenuW(popup, MF_STRING | (settings_.allDisplays ? MF_CHECKED : 0),
             toggleDisplays, L"&All displays");
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
@@ -354,6 +415,19 @@ private:
             for (auto& scene : scenes_) scene->setIcons({});
             scanTick_ = 0;
             break;
+        case customIcons:
+            settings_.customIcons = !settings_.customIcons;
+            scanTick_ = 0;
+            icons_.clear();
+            for (auto& scene : scenes_) scene->setIcons({});
+            refreshShell();
+            if (settings_.customIcons && !customReady_) {
+                settings_.customIcons = false;
+                refreshShell();
+                MessageBoxW(window_, L"Windows did not make its desktop icon view available.",
+                    L"Under the Rug", MB_OK | MB_ICONINFORMATION);
+            }
+            break;
         case smallSize:
         case mediumSize:
         case largeSize:
@@ -368,11 +442,13 @@ private:
 
     HINSTANCE instance_;
     HWND window_{}, fixture_{}, anchor_{};
-    bool smoke_, liveShell_, trayAdded_{}, trayVersion4_{}, ordered_{}, animating_{}, recovered_{}, scanReceived_{};
+    bool smoke_, liveShell_, iconSmoke_, trayAdded_{}, trayVersion4_{}, ordered_{}, animating_{}, recovered_{},
+        scanReceived_{}, customReady_{}, nativeInitiallyVisible_{};
     UINT taskbarCreated_{}, scanTick_{};
     unsigned animationFrames_{};
     Settings settings_;
     IconScanner scanner_;
+    std::unique_ptr<IconLayer> customLayer_;
     std::vector<Icon> icons_;
     std::vector<std::unique_ptr<Scene>> scenes_;
     std::vector<HWND> windows_;
@@ -389,7 +465,10 @@ struct InstanceLock {
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
     const std::wstring_view command(commandLine);
-    const bool liveShell = command == L"--shell-smoke-test";
+    constexpr std::wstring_view watcher = L"--watch-icons ";
+    if (command.starts_with(watcher)) return watchNativeIcons(command.substr(watcher.size()));
+    const bool iconSmoke = command == L"--icon-mode-smoke-test";
+    const bool liveShell = iconSmoke || command == L"--shell-smoke-test";
     const bool smoke = liveShell || command == L"--smoke-test";
     if (command == L"--quit") {
         if (const HWND existing = FindWindowW(controllerClass, nullptr)) {
@@ -403,8 +482,13 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         return 0;
     }
     if (!smoke && !lock.handle) return 1;
+    struct OleScope {
+        HRESULT result{OleInitialize(nullptr)};
+        ~OleScope() { if (SUCCEEDED(result)) OleUninitialize(); }
+    } ole;
+    if (FAILED(ole.result)) return 1;
     try {
-        return Application(instance, smoke, liveShell).run();
+        return Application(instance, smoke, liveShell, iconSmoke).run();
     } catch (const std::exception&) {
         return 1;
     }
