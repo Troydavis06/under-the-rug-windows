@@ -45,14 +45,60 @@ PixelRect intersect(PixelRect a, PixelRect b) {
         std::min(a.right, b.right), std::min(a.bottom, b.bottom)};
 }
 
-std::uint32_t color(Vec2 uv, Vec3 normal, bool front) {
-    static const Vec3 light = normalized({-0.45f, -0.32f, 0.84f});
-    const float shade = 0.53f + 0.47f * std::max(0.0f, dot(normal, light));
-    const float edge = std::min({uv.x, uv.y, 1.0f - uv.x, 1.0f - uv.y});
-    Vec3 rgb = edge < 0.034f ? Vec3{198, 157, 96} : Vec3{137, 63, 57};
-    if (!front) rgb = rgb * 0.66f + Vec3{28, 28, 28};
-    const auto channel = [shade](float value) { return static_cast<std::uint32_t>(value * shade); };
-    return 0xff000000u | (channel(rgb.x) << 16) | (channel(rgb.y) << 8) | channel(rgb.z);
+PixelRect extent(std::span<const Vec2> points) {
+    auto low = points.front();
+    auto high = low;
+    for (const auto p : points) {
+        low = {std::min(low.x, p.x), std::min(low.y, p.y)};
+        high = {std::max(high.x, p.x), std::max(high.y, p.y)};
+    }
+    return bounds(low, high, high);
+}
+
+template<class Pixel>
+void rasterize(Vec2 a, Vec2 b, Vec2 c, PixelRect clip, const Pixel& draw) {
+    const RasterTriangle triangle(a, b, c);
+    if (triangle.inverseArea == 0.0f) return;
+    const auto region = intersect(bounds(a, b, c), clip);
+    if (region.empty()) return;
+    const float db = triangle.edgeC.y * triangle.inverseArea;
+    const float dc = -triangle.edgeB.y * triangle.inverseArea;
+    const bool front = triangle.inverseArea > 0.0f;
+    for (int y = region.top; y < region.bottom; ++y) {
+        auto w = triangle.at({static_cast<float>(region.left) + 0.5f, static_cast<float>(y) + 0.5f});
+        auto index = static_cast<std::size_t>(y - clip.top) * clip.width() + region.left - clip.left;
+        for (int x = region.left; x < region.right; ++x, ++index) {
+            if (w.inside()) draw(index, w, front);
+            w.b += db;
+            w.c += dc;
+            w.a = 1.0f - w.b - w.c;
+        }
+    }
+}
+
+std::uint32_t shadeTexel(std::uint32_t sample, float diffuse, bool front) {
+    const float shade = 0.51f + 0.47f * std::max(0.0f, front ? diffuse : -diffuse);
+    const auto channel = [sample, shade, front](int shift) {
+        float value = static_cast<float>(sample >> shift & 255u);
+        if (!front) value = value * 0.59f + 34.0f;
+        return static_cast<std::uint32_t>(value * shade) << shift;
+    };
+    return 0xff000000u | channel(16) | channel(8) | channel(0);
+}
+
+void blur(std::span<const float> source, std::span<float> target, int length, int lines,
+    int step, int pitch, int radius) {
+    const float scale = 1.0f / static_cast<float>(radius * 2 + 1);
+    for (int line = 0; line < lines; ++line) {
+        const auto base = static_cast<std::size_t>(line) * pitch;
+        float sum = 0.0f;
+        for (int k = 0; k < std::min(length, radius); ++k) sum += source[base + k * step];
+        for (int k = 0; k < length; ++k) {
+            if (k + radius < length) sum += source[base + (k + radius) * step];
+            if (k - radius > 0) sum -= source[base + (k - radius - 1) * step];
+            target[base + k * step] = sum * scale;
+        }
+    }
 }
 
 } // namespace
@@ -82,19 +128,15 @@ std::optional<Hit> pick(const Cloth& cloth, Vec2 at) {
     return result;
 }
 
-void Renderer::draw(const Cloth& cloth, PixelRect clip, float scale) {
+void Renderer::draw(const Cloth& cloth, PixelRect clip, float scale, Material material, bool shadows) {
     const auto particles = cloth.particles();
     projected_.resize(particles.size());
-    normals_.assign(particles.size(), Vec3{});
-    Vec2 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
-    Vec2 high = low * -1.0f;
     for (std::size_t i = 0; i < particles.size(); ++i) {
-        const Vec2 p = project(particles[i].position) * scale;
-        projected_[i] = p;
-        low = {std::min(low.x, p.x), std::min(low.y, p.y)};
-        high = {std::max(high.x, p.x), std::max(high.y, p.y)};
+        projected_[i] = project(particles[i].position) * scale;
     }
-    fabric_.bounds = intersect(bounds(low, high, high), clip);
+    fabric_.bounds = intersect(extent(projected_), clip);
+    shadow_.bounds = {};
+    shadow_.pixels.clear();
     const auto area = fabric_.bounds;
     if (area.empty()) {
         fabric_.pixels.clear();
@@ -103,6 +145,9 @@ void Renderer::draw(const Cloth& cloth, PixelRect clip, float scale) {
     const auto count = static_cast<std::size_t>(area.width()) * area.height();
     fabric_.pixels.assign(count, 0);
     depth_.assign(count, -std::numeric_limits<float>::infinity());
+    normals_.assign(particles.size(), Vec3{});
+    light_.resize(particles.size());
+    const auto& surface = texture(material);
 
     for (const auto [a, b, c] : cloth.triangles()) {
         const auto face = cross(particles[b].position - particles[a].position,
@@ -111,27 +156,81 @@ void Renderer::draw(const Cloth& cloth, PixelRect clip, float scale) {
         normals_[b] += face;
         normals_[c] += face;
     }
-    for (auto& n : normals_) n = normalized(n);
+    static const auto lightDir = normalized({-0.45f, -0.32f, 0.84f});
+    for (std::size_t i = 0; i < normals_.size(); ++i) {
+        const float diffuse = dot(normalized(normals_[i]), lightDir);
+        const float contact = std::clamp((particles[i].position.z - Cloth::thickness * 0.5f) /
+            28.0f, 0.0f, 1.0f);
+        light_[i] = diffuse * (0.94f + 0.06f * contact);
+    }
 
     for (const auto [a, b, c] : cloth.triangles()) {
         const auto pa = projected_[a], pb = projected_[b], pc = projected_[c];
-        const RasterTriangle triangle(pa, pb, pc);
-        if (triangle.inverseArea == 0.0f) continue;
-        const auto region = intersect(bounds(pa, pb, pc), area);
-        const bool front = triangle.inverseArea > 0.0f;
-        for (int y = region.top; y < region.bottom; ++y) {
-            for (int x = region.left; x < region.right; ++x) {
-                const auto w = triangle.at({static_cast<float>(x) + 0.5f, static_cast<float>(y) + 0.5f});
-                if (!w.inside()) continue;
-                const float depth = w.a * particles[a].position.z + w.b * particles[b].position.z +
-                    w.c * particles[c].position.z;
-                const auto index = static_cast<std::size_t>(y - area.top) * area.width() + x - area.left;
-                if (depth <= depth_[index]) continue;
-                depth_[index] = depth;
-                const Vec2 uv = particles[a].uv * w.a + particles[b].uv * w.b + particles[c].uv * w.c;
-                const auto n = normals_[a] * w.a + normals_[b] * w.b + normals_[c] * w.c;
-                fabric_.pixels[index] = color(uv, normalized(n) * (front ? 1.0f : -1.0f), front);
-            }
+        const auto& va = particles[a];
+        const auto& vb = particles[b];
+        const auto& vc = particles[c];
+        rasterize(pa, pb, pc, area, [&](std::size_t index, Weights w, bool front) {
+            const float depth = w.a * va.position.z + w.b * vb.position.z + w.c * vc.position.z;
+            if (depth <= depth_[index]) return;
+            const auto texel = surface.sample(va.uv * w.a + vb.uv * w.b + vc.uv * w.c);
+            if (texel == 0) return;
+            depth_[index] = depth;
+            const float light = w.a * light_[a] + w.b * light_[b] + w.c * light_[c];
+            fabric_.pixels[index] = shadeTexel(texel, light, front);
+        });
+    }
+    if (shadows) drawShadow(cloth, clip, scale);
+}
+
+void Renderer::drawShadow(const Cloth& cloth, PixelRect clip, float scale) {
+    const auto p = cloth.particles();
+    shadowProjection_.resize(p.size());
+    float meanHeight = 0.0f;
+    for (std::size_t i = 0; i < p.size(); ++i) {
+        const auto pt = p[i].position;
+        shadowProjection_[i] = Vec2{pt.x + pt.z * 0.38f, pt.y + pt.z * 0.29f} * scale;
+        meanHeight += pt.z;
+    }
+    meanHeight /= static_cast<float>(p.size());
+
+    constexpr int reduction = 2;
+    const int radius = std::clamp(static_cast<int>((3.7f + meanHeight * 0.11f) * scale / reduction), 1, 23);
+    const int margin = reduction * (radius * 2 + 2);
+    const auto shape = extent(shadowProjection_);
+    shadow_.bounds = intersect({shape.left - margin, shape.top - margin,
+        shape.right + margin, shape.bottom + margin}, clip);
+    if (shadow_.bounds.empty()) return;
+    const auto b = shadow_.bounds;
+    const int width = (b.width() + reduction - 1) / reduction + 1;
+    const int height = (b.height() + reduction - 1) / reduction + 1;
+    const PixelRect maskRect{0, 0, width, height};
+    const auto count = static_cast<std::size_t>(width) * height;
+    mask_.assign(count, 0.0f);
+    scratch_.resize(count);
+    const Vec2 origin{static_cast<float>(b.left), static_cast<float>(b.top)};
+    for (auto& at : shadowProjection_) at = (at - origin) * (1.0f / reduction);
+
+    for (const auto [a, bIdx, c] : cloth.triangles()) {
+        rasterize(shadowProjection_[a], shadowProjection_[bIdx], shadowProjection_[c], maskRect,
+            [&](std::size_t index, Weights w, bool) {
+                const float z = w.a * p[a].position.z + w.b * p[bIdx].position.z + w.c * p[c].position.z;
+                mask_[index] = std::max(mask_[index], std::max(0.20f, 0.57f - z * 0.0024f));
+            });
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        blur(mask_, scratch_, width, height, 1, width, radius);
+        blur(scratch_, mask_, height, width, width, 1, radius);
+    }
+    shadow_.pixels.resize(static_cast<std::size_t>(b.width()) * b.height());
+    for (int y = 0; y < b.height(); ++y) {
+        for (int x = 0; x < b.width(); ++x) {
+            const auto base = static_cast<std::size_t>(y / reduction) * width + x / reduction;
+            const float tx = static_cast<float>(x % reduction) / reduction;
+            const float ty = static_cast<float>(y % reduction) / reduction;
+            const float opacity = std::lerp(std::lerp(mask_[base], mask_[base + 1], tx),
+                std::lerp(mask_[base + width], mask_[base + width + 1], tx), ty);
+            const auto alpha = static_cast<std::uint32_t>(std::clamp(opacity * 255.0f, 0.0f, 255.0f));
+            shadow_.pixels[static_cast<std::size_t>(y) * b.width() + x] = alpha << 24;
         }
     }
 }

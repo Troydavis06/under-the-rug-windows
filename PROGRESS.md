@@ -26,6 +26,12 @@
 * Added tray controls, size presets, display scope, hide/show, reset, rotation, per-user settings, a single-instance guard, and graceful shutdown.
 * MSVC Release build and four runnable tests passed, including starting the actual executable, rendering animated overlay frames against a controlled window, and closing it. Two Explorer checks skipped because this desktop has no Explorer shell.
 
+## Visual polish
+
+* Implemented three original woven patterns, cut-out fringe, directional fold lighting, a shaded reverse side, and a height-dependent soft shadow in a separate click-through window. Added a custom application icon and menu controls for materials and shadows.
+* MSVC Release build passed. Five tests passed, including material selection, fringe alpha, shadow penumbra, clipping, 150% DPI rendering and application smoke. Two Explorer checks skipped.
+* Generated and inspected an offscreen composite of all three materials, including a lifted Garnet fold. The preview is reproducible with `build\Release\render_tests.exe --preview build\render-preview.bmp`.
+
 ## Next phase
 
-Implement original woven materials, a click-through shadow, and image validation on `phase/visual-polish`. Testing and optimization and release packaging follow.
+Exercise resource lifetimes, runtime performance, overlay recovery and high-DPI rendering on `phase/testing-optimization`. Then build and verify the release ZIP.

@@ -63,7 +63,7 @@ void render() {
     renderer.draw(cloth, {0, 0, 640, 480}, 1.0f);
     const auto& image = renderer.fabric();
     require(image.bounds.width() >= 260 && image.bounds.width() < 270, "uncropped image");
-    require(std::ranges::count_if(image.pixels, [](auto pixel) { return pixel >> 24; }) > 42000,
+    require(std::ranges::count_if(image.pixels, [](auto pixel) { return pixel >> 24; }) > 40500,
         "rasterizer failed to fill the cloth");
     renderer.draw(cloth, {0, 0, 10, 10}, 1.0f);
     require(renderer.fabric().pixels.empty(), "rasterizer failed to clip");
