@@ -7,6 +7,13 @@
 * The interactive baseline exposed two brittle test assertions that treated hidden intervening HWNDs as visible occluders. Aligned the tests with the production visible-window order check.
 * Next phase is `phase/self-collision`, followed by icon positioning, desktop icon management, rug resizing, visual polish, and integration testing.
 
+### Self-collision
+
+* Added a swept uniform-grid broad phase with vertex–face and edge–edge contact. Previous-side projection, finite grab compliance and tangential friction keep typical folds coherent.
+* Deterministic regressions exercised a vertex tunneling through an offset face, nonlocal edge crossing, three stacked layers, order-independent picking and rasterization, and repeated corner and edge drag/release sequences.
+* The same 200% DPI workload measured 1.96 ms physics and 7.97 ms render per frame. Swept tests approximate impact for bounded substeps. They do not supply the mathematical guarantees of an implicit barrier solver.
+* Next phase is `phase/icon-positioning`, starting with native layout observations and a persistent, explicit stacking model.
+
 ## Research and architecture
 
 * Inspected upstream commit `69af7610163ee8548fa775940c8b8c3676686d79`, including the license, desktop window and icon scanner, simulation, and Metal shaders.

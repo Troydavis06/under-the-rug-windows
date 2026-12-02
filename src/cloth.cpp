@@ -9,7 +9,6 @@ namespace {
 
 constexpr float cellSize = 8.0f;
 constexpr float gravity = 1130.0f;
-constexpr float contactCell = Cloth::thickness;
 
 Vec2 xy(Vec3 v) { return {v.x, v.y}; }
 
@@ -77,7 +76,7 @@ float Ground::height(Vec2 at) const {
 }
 
 Cloth::Cloth(Vec2 area, Vec2 size, int columns)
-    : area_(area), ground_(area), columns_(std::clamp(columns, 3, 64)) {
+    : area_(area), ground_(area), columns_(std::clamp(columns, 3, 64)), contact_(area, columns_) {
     if (!std::isfinite(size.x) || !std::isfinite(size.y) ||
         size.x <= 0 || size.y <= 0 || size.x > area.x || size.y > area.y) {
         throw std::invalid_argument("Invalid cloth size");
@@ -89,11 +88,6 @@ Cloth::Cloth(Vec2 area, Vec2 size, int columns)
     rest_.resize(count);
     previous_.resize(count);
     velocity_.resize(count);
-    next_.resize(count);
-    // A larger bucket on very large desktops keeps the broad-phase table bounded.
-    gridWidth_ = std::min(512, samples(area.x, contactCell));
-    gridHeight_ = std::min(512, samples(area.y, contactCell));
-    head_.resize(static_cast<std::size_t>(gridWidth_) * gridHeight_);
 
     const auto index = [this](int x, int y) { return static_cast<std::uint16_t>(y * columns_ + x); };
     for (int y = 0; y < rows_; ++y) {
@@ -125,6 +119,7 @@ Cloth::Cloth(Vec2 area, Vec2 size, int columns)
             }
         }
     }
+    contact_.setTopology(triangles_);
     reset(area * 0.5f);
 }
 
@@ -150,7 +145,6 @@ Vec3 Cloth::bounded(Vec3 at) const {
 void Cloth::beginGrab(std::uint16_t particle, Vec3 target) {
     if (particle >= particles_.size()) return;
     grab_ = particle;
-    grabPosition_ = particles_[particle].position;
     moveGrab(target);
 }
 
@@ -178,12 +172,11 @@ void Cloth::step() {
 }
 
 void Cloth::substep(float dt) {
-    grabPosition_ += limitLength((grabTarget_ - grabPosition_) * (24.0f * dt), 690.0f * dt);
     for (std::size_t i = 0; i < particles_.size(); ++i) {
         auto& p = particles_[i].position;
         previous_[i] = p;
         if (static_cast<int>(i) == grab_) {
-            p = grabPosition_;
+            p += limitLength((grabTarget_ - p) * (27.0f * dt), 690.0f * dt);
             continue;
         }
         velocity_[i].z -= gravity * dt;
@@ -192,7 +185,7 @@ void Cloth::substep(float dt) {
     for (auto& c : constraints_) c.lambda = 0.0f;
     for (int iteration = 0; iteration < 3; ++iteration) {
         solve(dt, iteration == 1);
-        if (iteration == 2) selfContact();
+        if (iteration == 2) contact_.solve(particles_, previous_, grab_);
         for (auto& particle : particles_) {
             auto& p = particle.position;
             p = bounded(p);
@@ -224,54 +217,14 @@ void Cloth::solve(float dt, bool reverse) {
         const auto delta = b - a;
         const float len = length(delta);
         if (len < 0.0001f) continue;
-        const float wa = c.a != grab_ ? 1.0f : 0.0f;
-        const float wb = c.b != grab_ ? 1.0f : 0.0f;
+        const float wa = c.a != grab_ ? 1.0f : 0.12f;
+        const float wb = c.b != grab_ ? 1.0f : 0.12f;
         const float alpha = c.compliance * inverseSquared;
         const float dl = (c.rest - len - alpha * c.lambda) / (wa + wb + alpha);
         c.lambda += dl;
         const auto correction = delta * (dl / len);
         a -= correction * wa;
         b += correction * wb;
-    }
-}
-
-int Cloth::cell(float coordinate, int count) const {
-    return std::clamp(static_cast<int>(coordinate / contactCell), 0, count - 1);
-}
-
-void Cloth::selfContact() {
-    // Scale cell coordinates so wide monitors don't collapse into the last bucket.
-    const Vec2 scale{std::min(1.0f, static_cast<float>(gridWidth_ - 1) * contactCell / area_.x),
-        std::min(1.0f, static_cast<float>(gridHeight_ - 1) * contactCell / area_.y)};
-    std::ranges::fill(head_, -1);
-    for (int i = 0; i < static_cast<int>(particles_.size()); ++i) {
-        auto& a = particles_[i].position;
-        const int cx = cell(a.x * scale.x, gridWidth_);
-        const int cy = cell(a.y * scale.y, gridHeight_);
-        for (int y = std::max(0, cy - 1); y <= std::min(gridHeight_ - 1, cy + 1); ++y) {
-            for (int x = std::max(0, cx - 1); x <= std::min(gridWidth_ - 1, cx + 1); ++x) {
-                for (int j = head_[static_cast<std::size_t>(y) * gridWidth_ + x]; j >= 0; j = next_[j]) {
-                    if (std::abs(i / columns_ - j / columns_) <= 1 &&
-                        std::abs(i % columns_ - j % columns_) <= 1) continue;
-                    auto& b = particles_[j].position;
-                    const auto d = a - b;
-                    const float minimum = std::min(thickness, length(rest_[i] - rest_[j]));
-                    const float squared = dot(d, d);
-                    if (squared >= minimum * minimum) continue;
-                    const float distance = std::sqrt(squared);
-                    const auto direction = distance > 0.0001f ? d * (1.0f / distance)
-                        : normalized(previous_[i] - previous_[j]);
-                    const float wa = i != grab_ ? 1.0f : 0.0f;
-                    const float wb = j != grab_ ? 1.0f : 0.0f;
-                    const auto push = direction * ((minimum - distance) / (wa + wb));
-                    a += push * wa;
-                    b -= push * wb;
-                }
-            }
-        }
-        auto& head = head_[static_cast<std::size_t>(cy) * gridWidth_ + cx];
-        next_[i] = head;
-        head = i;
     }
 }
 

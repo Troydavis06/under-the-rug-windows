@@ -119,10 +119,10 @@ Vec3 unproject(Vec2 at, float height) {
     return {plane.x, plane.y, height};
 }
 
-std::optional<Hit> pick(const Cloth& cloth, Vec2 at) {
+std::optional<Hit> pick(MeshView mesh, Vec2 at) {
     std::optional<Hit> result;
-    const auto p = cloth.particles();
-    for (const auto [a, b, c] : cloth.triangles()) {
+    const auto p = mesh.points;
+    for (const auto [a, b, c] : mesh.faces) {
         const RasterTriangle projected(project(p[a].position), project(p[b].position),
             project(p[c].position));
         if (projected.inverseArea == 0.0f) continue;
@@ -136,17 +136,17 @@ std::optional<Hit> pick(const Cloth& cloth, Vec2 at) {
     return result;
 }
 
-void Renderer::draw(const Cloth& cloth, PixelRect clip, float scale, Material material, bool shadows,
+void Renderer::draw(MeshView mesh, PixelRect clip, float scale, Material material, bool shadows,
     RenderQuality quality) {
     const int factor = quality == RenderQuality::interactive
         ? std::max(1, static_cast<int>(std::round(scale))) : 1;
     if (factor == 1) {
-        drawMesh(cloth, clip, scale, material, shadows, fabric_, shadow_);
+        drawMesh(mesh, clip, scale, material, shadows, fabric_, shadow_);
         return;
     }
     const PixelRect reduced{divideFloor(clip.left, factor), divideFloor(clip.top, factor),
         divideCeil(clip.right, factor), divideCeil(clip.bottom, factor)};
-    drawMesh(cloth, reduced, scale / static_cast<float>(factor), material, shadows,
+    drawMesh(mesh, reduced, scale / static_cast<float>(factor), material, shadows,
         rasterFabric_, rasterShadow_);
     expand(rasterFabric_, fabric_, clip, factor);
     expand(rasterShadow_, shadow_, clip, factor);
@@ -178,9 +178,14 @@ void Renderer::expand(const Image& source, Image& output, PixelRect clip, int fa
     }
 }
 
-void Renderer::drawMesh(const Cloth& cloth, PixelRect clip, float scale, Material material,
+void Renderer::drawMesh(MeshView mesh, PixelRect clip, float scale, Material material,
     bool shadows, Image& fabric, Image& shadow) {
-    const auto particles = cloth.particles();
+    const auto particles = mesh.points;
+    if (particles.empty()) {
+        fabric = {};
+        shadow = {};
+        return;
+    }
     projected_.resize(particles.size());
     for (std::size_t i = 0; i < particles.size(); ++i) {
         projected_[i] = project(particles[i].position) * scale;
@@ -200,7 +205,7 @@ void Renderer::drawMesh(const Cloth& cloth, PixelRect clip, float scale, Materia
     light_.resize(particles.size());
     const auto& surface = texture(material);
 
-    for (const auto [a, b, c] : cloth.triangles()) {
+    for (const auto [a, b, c] : mesh.faces) {
         const auto face = cross(particles[b].position - particles[a].position,
             particles[c].position - particles[a].position);
         normals_[a] += face;
@@ -215,7 +220,7 @@ void Renderer::drawMesh(const Cloth& cloth, PixelRect clip, float scale, Materia
         light_[i] = diffuse * (0.94f + 0.06f * contact);
     }
 
-    for (const auto [a, b, c] : cloth.triangles()) {
+    for (const auto [a, b, c] : mesh.faces) {
         const auto pa = projected_[a], pb = projected_[b], pc = projected_[c];
         const auto& va = particles[a];
         const auto& vb = particles[b];
@@ -230,11 +235,11 @@ void Renderer::drawMesh(const Cloth& cloth, PixelRect clip, float scale, Materia
             fabric.pixels[index] = shadeTexel(texel, light, front);
         });
     }
-    if (shadows) drawShadow(cloth, clip, scale, shadow);
+    if (shadows) drawShadow(mesh, clip, scale, shadow);
 }
 
-void Renderer::drawShadow(const Cloth& cloth, PixelRect clip, float scale, Image& shadow) {
-    const auto p = cloth.particles();
+void Renderer::drawShadow(MeshView mesh, PixelRect clip, float scale, Image& shadow) {
+    const auto p = mesh.points;
     shadowProjection_.resize(p.size());
     float meanHeight = 0.0f;
     for (std::size_t i = 0; i < p.size(); ++i) {
@@ -261,7 +266,7 @@ void Renderer::drawShadow(const Cloth& cloth, PixelRect clip, float scale, Image
     const Vec2 origin{static_cast<float>(b.left), static_cast<float>(b.top)};
     for (auto& at : shadowProjection_) at = (at - origin) * (1.0f / reduction);
 
-    for (const auto [a, bIdx, c] : cloth.triangles()) {
+    for (const auto [a, bIdx, c] : mesh.faces) {
         rasterize(shadowProjection_[a], shadowProjection_[bIdx], shadowProjection_[c], maskRect,
             [&](std::size_t index, Weights w, bool) {
                 const float z = w.a * p[a].position.z + w.b * p[bIdx].position.z + w.c * p[c].position.z;

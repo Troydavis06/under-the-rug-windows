@@ -28,20 +28,25 @@ enum class RenderQuality { full, interactive };
 
 Vec2 project(Vec3 position);
 Vec3 unproject(Vec2 at, float height);
-std::optional<Hit> pick(const Cloth& cloth, Vec2 at);
+std::optional<Hit> pick(MeshView mesh, Vec2 at);
+inline std::optional<Hit> pick(const Cloth& cloth, Vec2 at) { return pick(cloth.mesh(), at); }
 
 class Renderer {
 public:
     void draw(const Cloth& cloth, PixelRect clip, float scale,
         Material material = Material::garnet, bool shadows = true,
-        RenderQuality quality = RenderQuality::full);
+        RenderQuality quality = RenderQuality::full) {
+        draw(cloth.mesh(), clip, scale, material, shadows, quality);
+    }
+    void draw(MeshView mesh, PixelRect clip, float scale, Material material = Material::garnet,
+        bool shadows = true, RenderQuality quality = RenderQuality::full);
     const Image& fabric() const { return fabric_; }
     const Image& shadow() const { return shadow_; }
 
 private:
-    void drawMesh(const Cloth& cloth, PixelRect clip, float scale, Material material,
+    void drawMesh(MeshView mesh, PixelRect clip, float scale, Material material,
         bool shadows, Image& fabric, Image& shadow);
-    void drawShadow(const Cloth& cloth, PixelRect clip, float scale, Image& shadow);
+    void drawShadow(MeshView mesh, PixelRect clip, float scale, Image& shadow);
     void expand(const Image& source, Image& output, PixelRect clip, int factor);
 
     Image fabric_, shadow_, rasterFabric_, rasterShadow_;
