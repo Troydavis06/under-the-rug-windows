@@ -23,7 +23,12 @@ bool sameView(HWND view, DWORD owner) {
 
 bool setVisible(HWND view, bool visible) {
     if (!!IsWindowVisible(view) == visible) return true;
-    if (!ShowWindowAsync(view, visible ? SW_SHOWNOACTIVATE : SW_HIDE)) return false;
+    const int operation = visible ? SW_SHOWNOACTIVATE : SW_HIDE;
+    if (GetWindowThreadProcessId(view, nullptr) == GetCurrentThreadId()) {
+        ShowWindow(view, operation);
+        return !!IsWindowVisible(view) == visible;
+    }
+    if (!ShowWindowAsync(view, operation)) return false;
     for (int i = 0; i < 20; ++i) {
         if (!!IsWindowVisible(view) == visible) return true;
         Sleep(5);

@@ -8,7 +8,6 @@
 namespace rug::win {
 namespace {
 
-constexpr wchar_t key[] = LR"(Software\UnderTheRug)";
 constexpr wchar_t dataName[] = L"IconLayoutV1";
 constexpr std::uint32_t magic = 0x314c4952;
 constexpr std::size_t capacity = 512 * 1024;
@@ -76,20 +75,20 @@ std::optional<IconLayout> decodeIconLayout(std::span<const std::uint32_t> data) 
     return layout;
 }
 
-IconLayout loadIconLayout() {
+IconLayout loadIconLayout(HKEY root, LPCWSTR key) {
     DWORD size{};
-    if (RegGetValueW(HKEY_CURRENT_USER, key, dataName, RRF_RT_REG_BINARY, nullptr, nullptr, &size) !=
+    if (RegGetValueW(root, key, dataName, RRF_RT_REG_BINARY, nullptr, nullptr, &size) !=
         ERROR_SUCCESS || size > capacity * sizeof(std::uint32_t) || size % sizeof(std::uint32_t)) return {};
     std::vector<std::uint32_t> bytes(size / sizeof(std::uint32_t));
-    if (RegGetValueW(HKEY_CURRENT_USER, key, dataName, RRF_RT_REG_BINARY, nullptr, bytes.data(), &size) !=
+    if (RegGetValueW(root, key, dataName, RRF_RT_REG_BINARY, nullptr, bytes.data(), &size) !=
         ERROR_SUCCESS || size % sizeof(std::uint32_t)) return {};
     bytes.resize(size / sizeof(std::uint32_t));
     return decodeIconLayout(bytes).value_or(IconLayout{});
 }
 
-bool saveIconLayout(std::span<const IconPose> layout) {
+bool saveIconLayout(std::span<const IconPose> layout, HKEY root, LPCWSTR key) {
     const auto bytes = encodeIconLayout(layout);
-    return !bytes.empty() && RegSetKeyValueW(HKEY_CURRENT_USER, key, dataName, REG_BINARY, bytes.data(),
+    return !bytes.empty() && RegSetKeyValueW(root, key, dataName, REG_BINARY, bytes.data(),
         static_cast<DWORD>(bytes.size() * sizeof(bytes[0]))) == ERROR_SUCCESS;
 }
 

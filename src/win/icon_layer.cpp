@@ -1,6 +1,7 @@
 #include "win/icon_layer.hpp"
 
 #include "win/icon_guard.hpp"
+#include "win/shell_item.hpp"
 
 #include <objbase.h>
 #include <ole2.h>
@@ -276,21 +277,26 @@ public:
 
     bool exerciseOverlap() {
         if (layout_.size() < 2) return false;
-        auto& a = layout_[layout_.size() - 2];
-        auto& b = layout_.back();
-        b.display = a.display;
-        b.center = a.center;
-        if (!paint()) return false;
-        const auto& monitor = displayFor(b.display);
-        const auto point = screenPoint(monitor, b.center);
+        const auto underneath = layout_[layout_.size() - 2];
+        const auto dragged = layout_.back();
+        const auto& monitor = displayFor(underneath.display);
+        const auto point = screenPoint(monitor, underneath.center);
+        const auto start = screenPoint(displayFor(dragged.display), dragged.center);
+        select(dragged.identity, 0);
+        beginDrag(dragged.identity, start, nullptr);
+        move(point);
+        finishDrag(true);
+        const auto& top = layout_.back();
+        const auto actual = screenPoint(displayFor(top.display), top.center);
+        if (top.identity != dragged.identity || !samePoint(actual, point) || !paint()) return false;
         bool hitTop = false;
         for (LONG y = -9; y <= 9 && !hitTop; y += 3) {
             for (LONG x = -9; x <= 9 && !hitTop; x += 3) {
-                hitTop = itemAt({point.x + x, point.y + y}) == b.identity;
+                hitTop = itemAt({point.x + x, point.y + y}) == dragged.identity;
             }
         }
         const auto saved = decodeIconLayout(encodeIconLayout(layout_));
-        const auto menu = menuFor(surfaces_.front()->window.handle(), {b.identity});
+        const auto menu = menuFor(surfaces_.front()->window.handle(), {dragged.identity});
         const HMENU test = CreatePopupMenu();
         const bool verbs = test && menu && SUCCEEDED(menu->QueryContextMenu(test, 0, 1, 256, CMF_NORMAL)) &&
             GetMenuItemCount(test) > 0;
@@ -550,6 +556,20 @@ private:
         focus_ = identity;
     }
 
+    void beginDrag(std::wstring_view identity, POINT screen, HWND capture) {
+        raised_ = !layout_.empty() && layout_.back().identity != identity;
+        raiseIcons(layout_, selected_);
+        dragStart_ = screen;
+        moved_ = false;
+        drag_.clear();
+        for (const auto& pose : layout_) {
+            if (isSelected(pose.identity)) {
+                drag_.push_back({pose.identity, screenPoint(displayFor(pose.display), pose.center)});
+            }
+        }
+        if (capture) SetCapture(capture);
+    }
+
     void move(POINT position) {
         const LONG dx = position.x - dragStart_.x, dy = position.y - dragStart_.y;
         if (!moved_ && std::abs(dx) < GetSystemMetrics(SM_CXDRAG) &&
@@ -581,14 +601,8 @@ private:
     void open(HWND hwnd, std::wstring_view identity) {
         const auto* item = entry(identity);
         if (!item) return;
-        SHELLEXECUTEINFOW execution{};
-        execution.cbSize = sizeof(execution);
-        execution.fMask = SEE_MASK_IDLIST;
-        execution.hwnd = hwnd;
-        execution.lpIDList = item->pidl.get();
-        execution.nShow = SW_SHOWNORMAL;
         const BusyScope operation(menuOpen_);
-        ShellExecuteExW(&execution);
+        openShellItem(hwnd, reinterpret_cast<PCIDLIST_ABSOLUTE>(item->pidl.get()));
     }
 
     template<class Interface>
@@ -636,8 +650,8 @@ private:
             reinterpret_cast<LPARAM>(&name)) != IDOK || name == item->label) return;
         PITEMID_CHILD result{};
         const auto old = item->identity;
-        const HRESULT renamed = desktop_->SetNameOf(owner,
-            reinterpret_cast<PCUITEMID_CHILD>(item->pidl.get()), name.c_str(), SHGDN_INFOLDER, &result);
+        const HRESULT renamed = renameShellItem(*desktop_.Get(), owner,
+            reinterpret_cast<PCUITEMID_CHILD>(item->pidl.get()), name.c_str(), &result);
         const Pidl owned(static_cast<void*>(result), CoTaskMemFree);
         if (FAILED(renamed)) {
             MessageBoxW(owner, L"Windows could not rename this item.", L"Under the Rug", MB_OK | MB_ICONWARNING);
@@ -761,6 +775,9 @@ private:
 
     LRESULT handleMessage(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
         switch (id) {
+        case WM_CLOSE:
+            PostMessageW(controller_, restoreExplorerIcons, 0, 0);
+            return 0;
         case WM_INITMENUPOPUP:
         case WM_DRAWITEM:
         case WM_MEASUREITEM:
@@ -791,17 +808,7 @@ private:
                     return 0;
                 }
                 if (isSelected(*hit)) {
-                    raised_ = !layout_.empty() && layout_.back().identity != *hit;
-                    raiseIcons(layout_, selected_);
-                    dragStart_ = screen;
-                    moved_ = false;
-                    drag_.clear();
-                    for (const auto& pose : layout_) {
-                        if (isSelected(pose.identity)) {
-                            drag_.push_back({pose.identity, screenPoint(displayFor(pose.display), pose.center)});
-                        }
-                    }
-                    SetCapture(hwnd);
+                    beginDrag(*hit, screen, hwnd);
                 }
                 changed(false);
             }

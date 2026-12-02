@@ -5,7 +5,7 @@
 * Inspected the solver, rasterizer, Scene input and sizing, Explorer scanner, layer ownership, settings, and existing tests. Recorded alternatives and acceptance criteria in [RESEARCH_IMPROVEMENTS.md](RESEARCH_IMPROVEMENTS.md) and [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md).
 * Baseline benchmark at 200% DPI averaged 0.98 ms physics and 8.48 ms rendering per frame.
 * The interactive baseline exposed two brittle test assertions that treated hidden intervening HWNDs as visible occluders. Aligned the tests with the production visible-window order check.
-* Next phase is `phase/self-collision`, followed by icon positioning, desktop icon management, rug resizing, visual polish, and integration testing.
+* Status is implementation and validation complete for 1.1.0. The phase history and results follow.
 
 ### Self-collision
 
@@ -38,6 +38,13 @@
 * Picking now skips transparent fabric fringe and follows the visible layer. Wheel rotation transforms the current cloth and its motion, and Shift lowers a grabbed fold. Exact icon stacks create a taller collision bump.
 * Added regressions for transparent top-layer picking and rotation of a live lifted fold. Generated and inspected the folded-rug preview with all three materials. At 200% DPI the moving-rug benchmark averaged 1.94 ms physics and 8.14 ms rendering per frame.
 * Next phase is `phase/integration-testing`.
+
+### Integration and release
+
+* Four live Windows 11 Explorer checks passed. The icon-mode test drags two real Shell sprites into overlap using the production layout path, resizes a folded rug over the stack, checks icon operation with the rug hidden, and compares native positions and visibility before and after.
+* Controlled tests verified phase-independent shell reattachment, watchdog restoration after termination of a disposable owner process, Shell shortcut activation, rename, drag/drop file copying, and registry persistence for overlapping positions.
+* A clean MSVC Release build passed all 14 CTest checks. The same 14 passed with MSVC AddressSanitizer in RelWithDebInfo. The x64 ZIP contains the verified executable, README, and license, and the extracted binary passed the live Explorer integration check.
+* Known limits include the untested Windows 10 and ARM64 live paths, physical display hot-plug, and a full Explorer process restart. Simple swept contacts can leave brief intersections during extreme motion or compression. The ZIP is unsigned. [Windows 1.1.0 release](https://github.com/Troydavis06/under-the-rug-windows/releases/tag/v1.1.0)
 
 ## Research and architecture
 
@@ -87,6 +94,6 @@
 * Verified archive membership, SHA-256, x64 PE headers, system DLL dependencies and version 1.0.0. The extracted executable matched the tested Release output byte-for-byte and passed startup and shutdown.
 * Version 1.0.0 is cut from validated `main`. The portable ZIP and its checksum are the [GitHub release assets](https://github.com/Troydavis06/under-the-rug-windows/releases/tag/v1.0.0).
 
-## Remaining validation
+## 1.0 release validation limits
 
 Live Windows 10, ARM64, a full Explorer process restart, and physical monitor hot-plug were outside the release test matrix. The x64 archive is unsigned. The README records the supported workflow and these limits.

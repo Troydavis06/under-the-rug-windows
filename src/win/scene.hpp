@@ -31,7 +31,7 @@ public:
     void setDimensions(Vec2 dimensions);
     Vec2 dimensions() const { return targetSize_; }
     Vec2 area() const { return area_; }
-    bool exerciseResize();
+    bool exerciseResize(std::optional<POINT> above = {});
     void reset();
     void hide();
     LRESULT message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) override;

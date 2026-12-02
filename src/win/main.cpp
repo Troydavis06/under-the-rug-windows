@@ -80,6 +80,16 @@ bool sameDisplay(const Monitor& a, const Monitor& b) {
     return a.handle == b.handle && a.dpi == b.dpi && a.primary == b.primary && EqualRect(&a.work, &b.work);
 }
 
+bool sameNativeLayout(std::vector<Icon> first, std::vector<Icon> second) {
+    if (first.size() != second.size()) return false;
+    std::ranges::sort(first, {}, &Icon::identity);
+    std::ranges::sort(second, {}, &Icon::identity);
+    return std::ranges::equal(first, second, [](const Icon& a, const Icon& b) {
+        return a.identity == b.identity && a.center.x == b.center.x && a.center.y == b.center.y &&
+            a.size == b.size;
+    });
+}
+
 class Application {
 public:
     Application(HINSTANCE instance, bool smoke, bool liveShell, bool iconSmoke)
@@ -143,6 +153,7 @@ private:
         } else {
             if (!SetTimer(window_, shellTimer, 350, nullptr)) return false;
         }
+        if (iconSmoke_) nativeLayoutBefore_ = scanDesktopIcons(desktopAnchor(), nullptr, true);
         refreshShell();
         if (!smoke_) return true;
         if (scenes_.empty() || !ordered_) return false;
@@ -150,8 +161,13 @@ private:
             if (iconSmoke_) {
                 if (!customReady_ || !customLayer_->exerciseOverlap()) return false;
                 useCustomBumps();
+                const auto stack = std::ranges::find_if(icons_, [](const Icon& icon) { return icon.stack > 1; });
+                if (stack == icons_.end()) return false;
+                auto* scene = sceneAt(stack->center);
+                if (!scene || !scene->exerciseResize(stack->center)) return false;
+            } else if (!scenes_.front()->exerciseResize()) {
+                return false;
             }
-            if (!scenes_.front()->exerciseResize()) return false;
             return SetTimer(window_, smokeTimer, 2230, nullptr) != 0;
         }
         if (!scenes_.front()->exerciseResize()) return false;
@@ -218,9 +234,13 @@ private:
                         std::ranges::none_of(scenes_, [](const auto& scene) { return IsWindowVisible(scene->window()); });
                     customLayer_.reset();
                     customReady_ = false;
-                    integrated = wasCovered && independent && (!!IsWindowVisible(native) == nativeInitiallyVisible_);
-                    std::fprintf(stderr, "Icon mode: covered=%d independent=%d restored=%d\n", wasCovered,
-                        independent, !!IsWindowVisible(native) == nativeInitiallyVisible_);
+                    const auto restoredLayout = scanDesktopIcons(anchor_, nullptr, true);
+                    const bool preserved = nativeLayoutBefore_ && restoredLayout &&
+                        sameNativeLayout(nativeLayoutBefore_->icons, restoredLayout->icons);
+                    integrated = wasCovered && independent && preserved &&
+                        (!!IsWindowVisible(native) == nativeInitiallyVisible_);
+                    std::fprintf(stderr, "Icon mode: covered=%d independent=%d restored=%d positions preserved=%d\n",
+                        wasCovered, independent, !!IsWindowVisible(native) == nativeInitiallyVisible_, preserved);
                 }
                 std::fprintf(stderr, "Application smoke: displays=%zu ordered=%d shell=%d frames=%u\n",
                     scenes_.size(), ordered_, integrated, animationFrames_);
@@ -248,6 +268,9 @@ private:
         case sceneWindowsChanged:
             ordered_ = orderScenes();
             return updateTimer() ? 0 : 1;
+        case restoreExplorerIcons:
+            if (settings_.customIcons) change(customIcons);
+            return 0;
         case showRug:
             if (!settings_.visible) change(toggleRug);
             return 0;
@@ -556,6 +579,7 @@ private:
     IconScanner scanner_;
     std::unique_ptr<IconLayer> customLayer_;
     std::vector<Icon> icons_;
+    std::optional<IconScan> nativeLayoutBefore_;
     std::vector<std::unique_ptr<Scene>> scenes_;
     std::vector<HWND> windows_;
     Clock::time_point lastFrame_;
