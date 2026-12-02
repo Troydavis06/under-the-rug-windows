@@ -13,6 +13,12 @@
 * MSVC Release build passed after correcting the Windows SDK's writable pointer signatures. The synthetic Win32 overlay test passed creation, submission, Z-order, styles and hiding. The Explorer overlay check skipped because Explorer is unavailable on the sandbox desktop.
 * The temporary preview uses a right-click to exit. The next phase replaces the preview with an interactive cloth mesh.
 
+## Cloth physics
+
+* Implemented XPBD stretch, shear and bend constraints, gravity, work-area bounds, friction, icon floor contact, spatial-grid self-contact, projected picking and a damped mouse grab.
+* Replaced the overlay preview with a primary-monitor cloth scene that sleeps after settling. The depth-tested render and picker share the same camera projection.
+* MSVC Release build and the cloth and synthetic overlay tests passed. The cloth regression steps through 990 frames and checks stretch, floor and icon penetration, folding, pointer lift, finite state and settling. The live Explorer check skipped.
+
 ## Next phase
 
-Implement and verify the XPBD solver on `phase/cloth-physics`. Desktop integration, visual polish, testing and optimization, and release packaging follow.
+Connect Shell icon positions, per-monitor scenes, notifications and tray settings on `phase/desktop-integration`. Visual polish, testing and optimization, and release packaging follow.
