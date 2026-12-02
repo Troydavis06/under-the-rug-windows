@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cloth.hpp"
+#include "material.hpp"
 
 #include <optional>
 
@@ -29,14 +30,18 @@ std::optional<Hit> pick(const Cloth& cloth, Vec2 at);
 
 class Renderer {
 public:
-    void draw(const Cloth& cloth, PixelRect clip, float scale);
+    void draw(const Cloth& cloth, PixelRect clip, float scale,
+        Material material = Material::garnet, bool shadows = true);
     const Image& fabric() const { return fabric_; }
+    const Image& shadow() const { return shadow_; }
 
 private:
-    Image fabric_;
-    std::vector<Vec2> projected_;
+    void drawShadow(const Cloth& cloth, PixelRect clip, float scale);
+
+    Image fabric_, shadow_;
+    std::vector<Vec2> projected_, shadowProjection_;
     std::vector<Vec3> normals_;
-    std::vector<float> depth_;
+    std::vector<float> depth_, light_, mask_, scratch_;
 };
 
 } // namespace rug

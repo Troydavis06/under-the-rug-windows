@@ -21,7 +21,8 @@ constexpr UINT_PTR smokeTimer = 3;
 constexpr UINT trayId = 1;
 
 enum Command : UINT {
-    toggleRug = 100, resetRug, smallSize, mediumSize, largeSize, toggleIcons, toggleDisplays, quit
+    toggleRug = 100, resetRug, smallSize, mediumSize, largeSize, garnet, indigo, oat,
+    toggleShadows, toggleIcons, toggleDisplays, quit
 };
 
 bool sameDisplay(const Monitor& a, const Monitor& b) {
@@ -196,7 +197,10 @@ private:
         windows_.clear();
         if (anchor_ && settings_.visible) {
             for (const auto& scene : scenes_) {
-                if (const HWND hwnd = scene->window()) windows_.push_back(hwnd);
+                if (const HWND hwnd = scene->window()) {
+                    windows_.push_back(hwnd);
+                    if (const HWND shadow = scene->shadow()) windows_.push_back(shadow);
+                }
             }
             if (!windows_.empty() && placeAbove(anchor_, windows_)) return true;
         }
@@ -245,7 +249,9 @@ private:
         data.uID = trayId;
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.uCallbackMessage = trayMessage;
-        data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
+        data.hIcon = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
+        if (!data.hIcon) data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
         lstrcpyW(data.szTip, L"Under the Rug");
         data.uVersion = NOTIFYICON_VERSION_4;
         return Shell_NotifyIconW(operation, &data) != FALSE;
@@ -262,6 +268,11 @@ private:
         AppendMenuW(popup, MF_STRING | (settings_.size == 1 ? MF_CHECKED : 0), mediumSize, L"&Medium rug");
         AppendMenuW(popup, MF_STRING | (settings_.size == 2 ? MF_CHECKED : 0), largeSize, L"&Large rug");
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, MF_STRING | (settings_.texture == 0 ? MF_CHECKED : 0), garnet, L"&Garnet Kilim");
+        AppendMenuW(popup, MF_STRING | (settings_.texture == 1 ? MF_CHECKED : 0), indigo, L"&Indigo Loom");
+        AppendMenuW(popup, MF_STRING | (settings_.texture == 2 ? MF_CHECKED : 0), oat, L"&Oat Herringbone");
+        AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, MF_STRING | (settings_.shadows ? MF_CHECKED : 0), toggleShadows, L"Sha&dows");
         AppendMenuW(popup, MF_STRING | (settings_.icons ? MF_CHECKED : 0), toggleIcons, L"&Icon bumps");
         AppendMenuW(popup, MF_STRING | (settings_.allDisplays ? MF_CHECKED : 0),
             toggleDisplays, L"&All displays");
@@ -284,6 +295,16 @@ private:
             return;
         case toggleRug: settings_.visible = !settings_.visible; break;
         case toggleDisplays: settings_.allDisplays = !settings_.allDisplays; break;
+        case toggleShadows:
+            settings_.shadows = !settings_.shadows;
+            for (auto& scene : scenes_) scene->setStyle(settings_);
+            break;
+        case garnet:
+        case indigo:
+        case oat:
+            settings_.texture = static_cast<int>(command - garnet);
+            for (auto& scene : scenes_) scene->setStyle(settings_);
+            break;
         case toggleIcons:
             settings_.icons = !settings_.icons;
             icons_.clear();

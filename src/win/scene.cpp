@@ -24,12 +24,13 @@ Scene::Scene(Monitor monitor, Settings settings, HWND controller)
     : monitor_(monitor), controller_(controller), scale_(static_cast<float>(monitor.dpi) / 96.0f),
       area_{static_cast<float>(monitor.work.right - monitor.work.left) / scale_,
           static_cast<float>(monitor.work.bottom - monitor.work.top) / scale_},
-      size_(clothSize(area_, settings.size)), cloth_(area_, size_) {}
+      size_(clothSize(area_, settings.size)), cloth_(area_, size_),
+      material_(static_cast<Material>(settings.texture)), shadows_(settings.shadows) {}
 
 Scene::~Scene() { endGrab(); }
 
 bool Scene::start(HINSTANCE instance) {
-    return layer_.create(instance, false, this) && draw();
+    return layer_.create(instance, false, this) && shadowLayer_.create(instance, true) && draw();
 }
 
 void Scene::setIcons(std::span<const Icon> icons) {
@@ -51,9 +52,16 @@ void Scene::reset() {
     wake();
 }
 
+void Scene::setStyle(Settings settings) {
+    material_ = static_cast<Material>(settings.texture);
+    shadows_ = settings.shadows;
+    if (!draw()) wake();
+}
+
 void Scene::hide() {
     endGrab();
     layer_.hide();
+    shadowLayer_.hide();
 }
 
 LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
@@ -128,13 +136,19 @@ bool Scene::tick(int steps) {
 
 bool Scene::draw() {
     const auto work = monitor_.work;
-    renderer_.draw(cloth_, {0, 0, work.right - work.left, work.bottom - work.top}, scale_);
-    const auto& image = renderer_.fabric();
-    const auto b = image.bounds;
-    ready_ = !b.empty() && layer_.present({work.left + b.left, work.top + b.top,
-        work.left + b.right, work.top + b.bottom}, image.pixels);
+    renderer_.draw(cloth_, {0, 0, work.right - work.left, work.bottom - work.top}, scale_,
+        material_, shadows_);
+    const auto upload = [work](LayeredWindow& window, const Image& image) {
+        const auto b = image.bounds;
+        return !b.empty() && window.present({work.left + b.left, work.top + b.top,
+            work.left + b.right, work.top + b.bottom}, image.pixels);
+    };
+    ready_ = upload(layer_, renderer_.fabric());
     if (!ready_) layer_.hide();
-    return b.empty() || ready_;
+    shadowReady_ = ready_ && upload(shadowLayer_, renderer_.shadow());
+    if (!shadowReady_) shadowLayer_.hide();
+    return (renderer_.fabric().bounds.empty() || ready_) &&
+        (renderer_.shadow().bounds.empty() || shadowReady_);
 }
 
 } // namespace rug::win
