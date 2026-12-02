@@ -18,19 +18,36 @@ Vec2 clothSize(Vec2 area, int size) {
     return {width, width * 0.65f};
 }
 
+constexpr std::array handlesConfig{ResizeDirection{-1, -1}, ResizeDirection{0, -1}, ResizeDirection{1, -1},
+    ResizeDirection{-1, 0}, ResizeDirection{1, 0}, ResizeDirection{-1, 1}, ResizeDirection{0, 1},
+    ResizeDirection{1, 1}};
+
+LPCWSTR resizeCursor(ResizeDirection direction) {
+    if (!direction.x) return IDC_SIZENS;
+    if (!direction.y) return IDC_SIZEWE;
+    return direction.x == direction.y ? IDC_SIZENWSE : IDC_SIZENESW;
+}
+
 } // namespace
 
-Scene::Scene(Monitor monitor, Settings settings, HWND controller)
+Scene::Scene(Monitor monitor, Settings settings, HWND controller, bool persist)
     : monitor_(monitor), controller_(controller), scale_(static_cast<float>(monitor.dpi) / 96.0f),
       area_{static_cast<float>(monitor.work.right - monitor.work.left) / scale_,
           static_cast<float>(monitor.work.bottom - monitor.work.top) / scale_},
-      size_(clothSize(area_, settings.size)), cloth_(area_, size_),
-      material_(static_cast<Material>(settings.texture)), shadows_(settings.shadows) {}
+      targetSize_(persist ? constrainRugSize(loadRugDimensions(monitor.device).value_or(
+          clothSize(area_, settings.size)), area_) : constrainRugSize(clothSize(area_, settings.size), area_)),
+      cloth_(area_, targetSize_, std::clamp(static_cast<int>(targetSize_.x / 30) + 1, 33, 65)),
+      material_(static_cast<Material>(settings.texture)),
+      shadows_(settings.shadows), persist_(persist), lockAspect_(settings.lockAspect) {}
 
-Scene::~Scene() { endGrab(); }
+Scene::~Scene() {
+    endResize(true);
+    endGrab();
+}
 
 bool Scene::start(HINSTANCE instance) {
-    return layer_.create(instance, false, this) && shadowLayer_.create(instance, true) && draw();
+    return layer_.create(instance, false, this) && shadowLayer_.create(instance, true) &&
+        handleLayer_.create(instance, false, this) && draw();
 }
 
 void Scene::setIcons(std::span<const Icon> icons) {
@@ -39,7 +56,7 @@ void Scene::setIcons(std::span<const Icon> icons) {
     cloth_.setGround(bumps);
     bumps_ = std::move(bumps);
     if (!placed_ && !bumps_.empty()) {
-        cloth_.reset(rugPlacement(area_, size_, bumps_), angle_, 28.0f);
+        cloth_.reset(rugPlacement(area_, cloth_.size(), bumps_), angle_, 28.0f);
         placed_ = true;
     }
     wake();
@@ -48,7 +65,7 @@ void Scene::setIcons(std::span<const Icon> icons) {
 void Scene::reset() {
     endGrab();
     angle_ = 0.0f;
-    cloth_.reset(rugPlacement(area_, size_, bumps_), angle_, 28.0f);
+    cloth_.reset(rugPlacement(area_, cloth_.size(), bumps_), angle_, 28.0f);
     wake();
 }
 
@@ -58,14 +75,70 @@ void Scene::setStyle(Settings settings) {
     if (!draw()) wake();
 }
 
+void Scene::setResizeMode(bool enabled, bool locked) {
+    lockAspect_ = locked;
+    if (resizeMode_ == enabled) return;
+    if (!enabled) endResize(true);
+    resizeMode_ = enabled;
+    drawHandles(renderer_.fabric().bounds);
+    PostMessageW(controller_, sceneWindowsChanged, 0, 0);
+}
+
+void Scene::setPreset(int preset) { setDimensions(clothSize(area_, preset)); }
+void Scene::fit() { setDimensions(fitRugSize(targetSize_, area_, lockAspect_)); }
+void Scene::adjustSize(float ratio) {
+    const float value = ratio - 1.0f;
+    const auto desired = resizeByDrag(targetSize_, targetSize_ * value, {1, 1}, true, area_);
+    setDimensions(desired);
+}
+
+void Scene::setDimensions(Vec2 dimensions) {
+    requestSize(dimensions, cloth_.center(), true);
+}
+
+void Scene::requestSize(Vec2 desired, Vec2 pivot, bool finish) {
+    targetSize_ = constrainRugSize(desired, area_);
+    resizePivot_ = pivot;
+    sizeCommit_ = finish;
+    if (finish && persist_ && !saveRugDimensions(monitor_.device, targetSize_)) {
+        OutputDebugStringW(L"Under the Rug: unable to save rug dimensions.\n");
+    }
+    wake();
+}
+
+void Scene::applySizeStep() {
+    if (targetSize_ != cloth_.size()) {
+        cloth_.resize(nextRugSize(cloth_.size(), targetSize_), resizePivot_, angle_);
+    }
+    if (sizeCommit_ && cloth_.size() == targetSize_) {
+        sizeCommit_ = false;
+        cloth_.refineSpacing();
+    }
+}
+
 void Scene::hide() {
+    endResize(true);
     endGrab();
     layer_.hide();
     shadowLayer_.hide();
+    handleLayer_.hide();
 }
 
 LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
+    const bool handleWindow = hwnd == handleLayer_.handle();
     switch (id) {
+    case WM_SETCURSOR:
+        if (handleWindow) {
+            POINT cursor{};
+            if (GetCursorPos(&cursor)) {
+                auto direction = resizeHandle_ ? resizeHandle_ : handleAt(cursor);
+                if (direction) {
+                    SetCursor(LoadCursorW(nullptr, resizeCursor(*direction)));
+                    return TRUE;
+                }
+            }
+        }
+        break;
     case WM_CONTEXTMENU:
         PostMessageW(controller_, sceneMenu, 0, lparam);
         return 0;
@@ -73,6 +146,10 @@ LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
     case WM_LBUTTONDOWN: {
         POINT mouse{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         if (!ClientToScreen(hwnd, &mouse)) return 0;
+        if (handleWindow) {
+            if (const auto direction = handleAt(mouse)) beginResize(mouse, *direction);
+            return 0;
+        }
         const auto at = local(mouse);
         const auto hit = pick(cloth_, at);
         if (!hit) return 0;
@@ -86,12 +163,30 @@ LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
         return 0;
     }
     case WM_LBUTTONUP:
-    case WM_CANCELMODE:
-    case WM_CAPTURECHANGED:
+        if (resizeHandle_) {
+            POINT mouse{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+            if (ClientToScreen(hwnd, &mouse)) moveResize(mouse);
+            endResize(true);
+            return 0;
+        }
         endGrab();
         return 0;
+    case WM_CANCELMODE:
+    case WM_CAPTURECHANGED:
+        endResize(true);
+        endGrab();
+        return 0;
+    case WM_MOUSEMOVE:
+        if (resizeHandle_ && handleWindow) {
+            POINT mouse{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
+            if (ClientToScreen(hwnd, &mouse)) moveResize(mouse);
+            return 0;
+        }
+        break;
     case WM_MOUSEWHEEL:
-        if (!cloth_.grabbed()) {
+        if (GET_KEYSTATE_WPARAM(wparam) & MK_CONTROL) {
+            adjustSize(std::pow(1.13f, static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) / WHEEL_DELTA));
+        } else if (!cloth_.grabbed() && !resizeHandle_) {
             placed_ = true;
             angle_ = std::remainder(angle_ + static_cast<float>(GET_WHEEL_DELTA_WPARAM(wparam)) *
                 (std::numbers::pi_v<float> / (WHEEL_DELTA * 12.0f)), 2 * std::numbers::pi_v<float>);
@@ -100,8 +195,9 @@ LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
         }
         return 0;
     default:
-        return DefWindowProcW(hwnd, id, wparam, lparam);
+        break;
     }
+    return DefWindowProcW(hwnd, id, wparam, lparam);
 }
 
 Vec2 Scene::local(POINT at) const {
@@ -115,12 +211,68 @@ void Scene::endGrab() {
     if (GetCapture() == layer_.handle()) ReleaseCapture();
 }
 
+Vec2 Scene::handleCenter(ResizeDirection direction) const {
+    const auto point = [](int low, int high, int sign) {
+        if (sign < 0) return static_cast<float>(low);
+        if (sign > 0) return static_cast<float>(high);
+        return static_cast<float>(low + high) * 0.5f;
+    };
+    const float margin = 8.0f * scale_;
+    const auto clamp = [margin](float value, float limit) {
+        const float pad = std::min(margin, limit * 0.5f);
+        return std::clamp(value, pad, limit - pad);
+    };
+    return {clamp(point(handleGuide_.left, handleGuide_.right, direction.x), area_.x * scale_),
+        clamp(point(handleGuide_.top, handleGuide_.bottom, direction.y), area_.y * scale_)};
+}
+
+std::optional<ResizeDirection> Scene::handleAt(POINT screen) const {
+    if (!handlesReady_) return {};
+    const auto at = local(screen) * scale_;
+    for (const auto direction : handlesConfig) {
+        const auto d = at - handleCenter(direction);
+        if (std::abs(d.x) <= 7.0f * scale_ && std::abs(d.y) <= 7.0f * scale_) return direction;
+    }
+    return {};
+}
+
+void Scene::beginResize(POINT screen, ResizeDirection direction) {
+    endGrab();
+    placed_ = true;
+    resizeStart_ = local(screen);
+    sizeAtStart_ = cloth_.size();
+    resizePivot_ = handleCenter({-direction.x, -direction.y}) * (1.0f / scale_);
+    resizeHandle_ = direction;
+    SetCapture(handleLayer_.handle());
+    grabButton_ = GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON;
+    wake();
+}
+
+void Scene::moveResize(POINT screen) {
+    if (!resizeHandle_) return;
+    const Vec2 desired = resizeByDrag(sizeAtStart_, local(screen) - resizeStart_, *resizeHandle_,
+        lockAspect_, area_);
+    if (desired != targetSize_) requestSize(desired, resizePivot_, false);
+}
+
+void Scene::endResize(bool save) {
+    if (!resizeHandle_) return;
+    resizeHandle_.reset();
+    if (GetCapture() == handleLayer_.handle()) ReleaseCapture();
+    requestSize(save ? targetSize_ : sizeAtStart_, resizePivot_, save);
+}
+
 void Scene::wake() {
     quietFrames_ = 0;
     PostMessageW(controller_, wakeAnimation, 0, 0);
 }
 
 bool Scene::tick(int steps) {
+    if (resizeHandle_) {
+        POINT cursor{};
+        if (!(GetAsyncKeyState(grabButton_) & 0x8000) || !GetCursorPos(&cursor)) endResize(true);
+        else moveResize(cursor);
+    }
     if (cloth_.grabbed()) {
         POINT cursor{};
         if (!(GetAsyncKeyState(grabButton_) & 0x8000) || !GetCursorPos(&cursor)) endGrab();
@@ -128,8 +280,10 @@ bool Scene::tick(int steps) {
     }
     if (!active() || steps <= 0) return true;
     for (int step = 0; step < steps; ++step) {
+        applySizeStep();
         cloth_.step();
-        quietFrames_ = cloth_.grabbed() || cloth_.speed() >= 2.0f ? 0 : quietFrames_ + 1;
+        quietFrames_ = cloth_.grabbed() || resizeHandle_ || cloth_.size() != targetSize_ ||
+            cloth_.speed() >= 2.0f ? 0 : quietFrames_ + 1;
     }
     if (draw()) return true;
     quietFrames_ = 0;
@@ -149,8 +303,74 @@ bool Scene::draw() {
     if (!ready_) layer_.hide();
     shadowReady_ = ready_ && upload(shadowLayer_, renderer_.shadow());
     if (!shadowReady_) shadowLayer_.hide();
+    drawHandles(renderer_.fabric().bounds);
     return (renderer_.fabric().bounds.empty() || ready_) &&
         (renderer_.shadow().bounds.empty() || shadowReady_);
+}
+
+bool Scene::drawHandles(PixelRect fabric) {
+    const bool previous = handlesReady_;
+    handleGuide_ = fabric;
+    handlesReady_ = false;
+    if (resizeMode_ && !fabric.empty()) {
+        const int radius = std::max(4, static_cast<int>(std::round(6 * scale_)));
+        const auto work = monitor_.work;
+        const auto width = work.right - work.left, height = work.bottom - work.top;
+        const RECT crop{std::max(0L, static_cast<LONG>(fabric.left - radius - 1)),
+            std::max(0L, static_cast<LONG>(fabric.top - radius - 1)),
+            std::min(width, static_cast<LONG>(fabric.right + radius + 1)),
+            std::min(height, static_cast<LONG>(fabric.bottom + radius + 1))};
+        const auto pitch = crop.right - crop.left;
+        handlePixels_.assign(static_cast<std::size_t>(pitch) * (crop.bottom - crop.top), 0);
+        for (const auto direction : handlesConfig) {
+            const auto center = handleCenter(direction);
+            const LONG cx = std::lround(center.x), cy = std::lround(center.y);
+            for (LONG y = std::max(crop.top, cy - radius); y < std::min(crop.bottom, cy + radius + 1); ++y) {
+                for (LONG x = std::max(crop.left, cx - radius); x < std::min(crop.right, cx + radius + 1); ++x) {
+                    const auto edge = std::max(std::abs(y - cy), std::abs(x - cx));
+                    if (std::abs(y - cy) + std::abs(x - cx) >= 2 * radius) continue;
+                    handlePixels_[static_cast<std::size_t>(y - crop.top) * pitch + x - crop.left] =
+                        edge >= radius - 1 ? 0xea282420u : 0xfff1dec1u;
+                }
+            }
+        }
+        handlesReady_ = handleLayer_.present({crop.left + work.left, crop.top + work.top,
+            crop.right + work.left, crop.bottom + work.top}, handlePixels_);
+    }
+    if (!handlesReady_) handleLayer_.hide();
+    if (previous != handlesReady_) PostMessageW(controller_, sceneWindowsChanged, 0, 0);
+    return handlesReady_;
+}
+
+bool Scene::exerciseResize() {
+    if (!resizeMode_) setResizeMode(true, false);
+    const auto corner = cloth_.particles().front().position;
+    auto center = cloth_.center();
+    cloth_.beginGrab(0, {center.x, center.y, std::min(115.0f, corner.z + 90.0f)});
+    for (int i = 0; i < 48; ++i) cloth_.step();
+    const float lifted = cloth_.particles().front().position.z;
+    const auto before = cloth_.size();
+    if (!draw() || !handlesReady_) return false;
+    const auto handlePoint = [&](ResizeDirection direction) {
+        const auto point = handleCenter(direction);
+        return POINT{monitor_.work.left + std::lround(point.x), monitor_.work.top + std::lround(point.y)};
+    };
+    for (const auto direction : handlesConfig) {
+        const auto hit = handleAt(handlePoint(direction));
+        if (!hit || hit->x != direction.x || hit->y != direction.y) return false;
+    }
+    const auto last = handlePoint({1, 1});
+    beginResize(last, {1, 1});
+    moveResize({last.x + std::lround(before.x * 0.19f * scale_), last.y - std::lround(before.y * 0.17f * scale_)});
+    endResize(true);
+    for (int i = 0; i < 8; ++i) {
+        applySizeStep();
+        cloth_.step();
+    }
+    cloth_.release();
+    wake();
+    return lifted > corner.z + 25 && cloth_.size() == targetSize_ && cloth_.size() != before &&
+        cloth_.particles().front().position.z > 27 && cloth_.stretch() < 1.4f && draw() && handlesReady_;
 }
 
 } // namespace rug::win

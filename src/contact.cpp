@@ -187,8 +187,16 @@ void SelfCollision::index(Box box, int primitive) {
 }
 
 bool SelfCollision::adjacent(int a, int b) const {
-    return a == b || (columns_ > 0 && std::abs(a / columns_ - b / columns_) <= 1 &&
-        std::abs(a % columns_ - b % columns_) <= 1);
+    return a == b || (columns_ > 0 && std::abs(a / columns_ - b / columns_) <= nearY_ &&
+        std::abs(a % columns_ - b % columns_) <= nearX_);
+}
+
+void SelfCollision::setSpacing(Vec2 spacing) {
+    const auto nearby = [](float distance) {
+        return static_cast<int>(std::clamp(std::ceil(separation / distance), 1.0f, 12.0f));
+    };
+    nearX_ = nearby(spacing.x);
+    nearY_ = nearby(spacing.y);
 }
 
 bool SelfCollision::overlaps(Box a, Box b) {

@@ -63,6 +63,7 @@ class SelfCollision {
 public:
     SelfCollision(Vec2 area, int columns);
     void setTopology(std::span<const Triangle> triangles);
+    void setSpacing(Vec2 spacing);
     void solve(std::span<Particle> particles, std::span<const Vec3> previous, int grab = -1);
 
 private:
@@ -80,7 +81,7 @@ private:
     static bool overlaps(Box a, Box b);
 
     Vec2 cellScale_;
-    int columns_, gridWidth_, gridHeight_;
+    int columns_, gridWidth_, gridHeight_, nearX_{1}, nearY_{1};
     std::vector<Triangle> triangles_;
     std::vector<Edge> edges_;
     std::vector<Box> boxes_;
@@ -93,8 +94,10 @@ public:
     static constexpr float frameTime = 1.0f / 60.0f;
     static constexpr float thickness = 3.4f;
 
-    Cloth(Vec2 area, Vec2 size, int columns = 33);
+    Cloth(Vec2 area, Vec2 size, int columns = 33, int rows = 0);
     void reset(Vec2 center, float angle = 0, float lift = 16);
+    bool resize(Vec2 dimensions, Vec2 pivot, float angle = 0);
+    void refineSpacing();
     void step();
     void setGround(std::span<const Bump> bumps) { ground_.set(bumps); }
     void beginGrab(std::uint16_t particle, Vec3 target);
@@ -105,6 +108,7 @@ public:
     float speed() const { return speed_; }
     Vec2 center() const;
     Vec2 area() const { return area_; }
+    Vec2 size() const { return size_; }
     float stretch() const;
     float floor(Vec2 at) const { return ground_.height(at); }
     std::span<const Particle> particles() const { return particles_; }
@@ -121,7 +125,7 @@ private:
     void solve(float dt, bool reverse);
     Vec3 bounded(Vec3 at) const;
 
-    Vec2 area_;
+    Vec2 area_, size_;
     Ground ground_;
     int columns_{}, rows_{};
     std::vector<Particle> particles_;

@@ -16,6 +16,8 @@ Choose **Arrange icons freely** from the tray menu to use the optional icon laye
 
 Choose **Restore Explorer icons** to return to your native desktop layout. Road Rug saves its own positions under `HKCU\Software\UnderTheRug` and temporarily hides the native icon list while its custom layer is active. A separate process restores native visibility if the app exits unexpectedly.
 
+Turn on **Resize handles** and drag a corner or an edge. Turn off **Lock aspect ratio** to adjust width and height independently. Ctrl+wheel over the rug scales it without opening the menu. **Rug size** includes presets, **Fit to display**, and an exact width and height dialog. Custom dimensions are saved per display.
+
 ## Build and test
 
 Use Windows 10 or 11 x64, Visual Studio 2022 with **Desktop development with C++**, a Windows 10 or 11 SDK, and CMake 3.21 or newer. Run these commands from the repository in a Visual Studio Developer PowerShell.

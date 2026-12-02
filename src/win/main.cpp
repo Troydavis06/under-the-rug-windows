@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string_view>
 
@@ -27,8 +28,53 @@ constexpr UINT trayId = 1;
 
 enum Command : UINT {
     toggleRug = 100, resetRug, smallSize, mediumSize, largeSize, garnet, indigo, oat,
-    toggleShadows, toggleIcons, toggleDisplays, customIcons, quit
+    toggleShadows, toggleIcons, toggleDisplays, customIcons, resizeMode, lockAspect, shrinkRug, growRug,
+    fitRug, exactRug, defaultRugSize, quit
 };
+
+struct DimensionsDialog {
+    rug::Vec2 current, area, result;
+    bool locked;
+};
+
+INT_PTR CALLBACK dimensionsDialogProc(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
+    constexpr int widthId = 1201, heightId = 1202;
+    auto* input = reinterpret_cast<DimensionsDialog*>(GetWindowLongPtrW(hwnd, DWLP_USER));
+    if (id == WM_INITDIALOG) {
+        input = reinterpret_cast<DimensionsDialog*>(lparam);
+        SetWindowLongPtrW(hwnd, DWLP_USER, reinterpret_cast<LONG_PTR>(input));
+        SetDlgItemInt(hwnd, widthId, static_cast<UINT>(std::lround(input->current.x)), FALSE);
+        SetDlgItemInt(hwnd, heightId, static_cast<UINT>(std::lround(input->current.y)), FALSE);
+        SendDlgItemMessageW(hwnd, widthId, EM_SETLIMITTEXT, 5, 0);
+        SendDlgItemMessageW(hwnd, heightId, EM_SETLIMITTEXT, 5, 0);
+        EnableWindow(GetDlgItem(hwnd, heightId), !input->locked);
+        return TRUE;
+    }
+    if (id == WM_COMMAND && input) {
+        const auto command = LOWORD(wparam);
+        if (command == IDOK || (input->locked && command == widthId && HIWORD(wparam) == EN_CHANGE)) {
+            BOOL widthOk{}, heightOk{};
+            const auto width = GetDlgItemInt(hwnd, widthId, &widthOk, FALSE);
+            const auto height = GetDlgItemInt(hwnd, heightId, &heightOk, FALSE);
+            if (!widthOk || (!input->locked && !heightOk) || width == 0 || (!input->locked && height == 0)) {
+                if (command == IDOK) MessageBeep(MB_ICONWARNING);
+                return TRUE;
+            }
+            const auto w = static_cast<float>(width);
+            input->result = input->locked ? rug::resizeByDrag(input->current,
+                {w - input->current.x, 0}, {1, 0}, true, input->area)
+                : rug::constrainRugSize({w, static_cast<float>(height)}, input->area);
+            if (command == IDOK) EndDialog(hwnd, IDOK);
+            else SetDlgItemInt(hwnd, heightId, static_cast<UINT>(std::lround(input->result.y)), FALSE);
+            return TRUE;
+        }
+    }
+    if (id == WM_CLOSE || (id == WM_COMMAND && LOWORD(wparam) == IDCANCEL)) {
+        EndDialog(hwnd, IDCANCEL);
+        return TRUE;
+    }
+    return FALSE;
+}
 
 bool sameDisplay(const Monitor& a, const Monitor& b) {
     return a.handle == b.handle && a.dpi == b.dpi && a.primary == b.primary && EqualRect(&a.work, &b.work);
@@ -105,8 +151,10 @@ private:
                 if (!customReady_ || !customLayer_->exerciseOverlap()) return false;
                 useCustomBumps();
             }
+            if (!scenes_.front()->exerciseResize()) return false;
             return SetTimer(window_, smokeTimer, 2230, nullptr) != 0;
         }
+        if (!scenes_.front()->exerciseResize()) return false;
         return SetTimer(window_, recoveryTimer, 150, nullptr) && SetTimer(window_, smokeTimer, 490, nullptr);
     }
 
@@ -197,6 +245,9 @@ private:
             if (customReady_ && !customLayer_->busy()) useCustomBumps();
             ordered_ = orderScenes();
             return updateTimer() ? 0 : 1;
+        case sceneWindowsChanged:
+            ordered_ = orderScenes();
+            return updateTimer() ? 0 : 1;
         case showRug:
             if (!settings_.visible) change(toggleRug);
             return 0;
@@ -278,9 +329,10 @@ private:
             if (existing != scenes_.end()) {
                 updated.push_back(std::move(*existing));
             } else {
-                auto scene = std::make_unique<Scene>(display, settings_, window_);
+                auto scene = std::make_unique<Scene>(display, settings_, window_, !smoke_);
                 if (!scene->start(instance_)) continue;
                 scene->setIcons(icons_);
+                scene->setResizeMode(resizeMode_, settings_.lockAspect);
                 updated.push_back(std::move(scene));
             }
         }
@@ -296,6 +348,7 @@ private:
                     continue;
                 }
                 if (const HWND hwnd = scene->window()) {
+                    if (const HWND handles = scene->handles()) windows_.push_back(handles);
                     windows_.push_back(hwnd);
                     if (const HWND shadow = scene->shadow()) windows_.push_back(shadow);
                 }
@@ -366,9 +419,23 @@ private:
         AppendMenuW(popup, MF_STRING, toggleRug, settings_.visible ? L"&Hide rug" : L"&Show rug");
         AppendMenuW(popup, MF_STRING, resetRug, L"&Reset placement");
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(popup, MF_STRING | (settings_.size == 0 ? MF_CHECKED : 0), smallSize, L"&Small rug");
-        AppendMenuW(popup, MF_STRING | (settings_.size == 1 ? MF_CHECKED : 0), mediumSize, L"&Medium rug");
-        AppendMenuW(popup, MF_STRING | (settings_.size == 2 ? MF_CHECKED : 0), largeSize, L"&Large rug");
+        AppendMenuW(popup, MF_STRING | (resizeMode_ ? MF_CHECKED : 0), resizeMode, L"Resize &handles");
+        AppendMenuW(popup, MF_STRING | (settings_.lockAspect ? MF_CHECKED : 0), lockAspect, L"Loc&k aspect ratio");
+        const HMENU dimensions = CreatePopupMenu();
+        if (dimensions) {
+            AppendMenuW(dimensions, MF_STRING, growRug, L"&Increase size");
+            AppendMenuW(dimensions, MF_STRING, shrinkRug, L"&Decrease size");
+            AppendMenuW(dimensions, MF_STRING, fitRug, L"&Fit to display");
+            AppendMenuW(dimensions, MF_STRING, exactRug, L"&Width and height...");
+            AppendMenuW(dimensions, MF_STRING, defaultRugSize, L"Reset to &default size");
+            AppendMenuW(dimensions, MF_SEPARATOR, 0, nullptr);
+            AppendMenuW(dimensions, MF_STRING, smallSize, L"&Small rug");
+            AppendMenuW(dimensions, MF_STRING, mediumSize, L"&Medium rug");
+            AppendMenuW(dimensions, MF_STRING, largeSize, L"&Large rug");
+            if (!AppendMenuW(popup, MF_POPUP, reinterpret_cast<UINT_PTR>(dimensions), L"Rug &size")) {
+                DestroyMenu(dimensions);
+            }
+        }
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(popup, MF_STRING | (settings_.texture == 0 ? MF_CHECKED : 0), garnet, L"&Garnet Kilim");
         AppendMenuW(popup, MF_STRING | (settings_.texture == 1 ? MF_CHECKED : 0), indigo, L"&Indigo Loom");
@@ -387,11 +454,20 @@ private:
             TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, window_, nullptr));
         PostMessageW(window_, WM_NULL, 0, 0);
         DestroyMenu(popup);
-        if (command) change(command);
+        if (command) change(command, at);
         if (trayAdded_) tray(NIM_SETFOCUS);
     }
 
-    void change(UINT command) {
+    Scene* sceneAt(POINT screen) const {
+        if (scenes_.empty()) return nullptr;
+        const auto display = MonitorFromPoint(screen, MONITOR_DEFAULTTONEAREST);
+        const auto found = std::ranges::find_if(scenes_, [&](const auto& scene) {
+            return scene->monitor().handle == display;
+        });
+        return (found == scenes_.end() ? scenes_.front() : *found).get();
+    }
+
+    void change(UINT command, POINT at = {}) {
         switch (command) {
         case quit: PostQuitMessage(0); return;
         case resetRug:
@@ -399,6 +475,36 @@ private:
             return;
         case toggleRug: settings_.visible = !settings_.visible; break;
         case toggleDisplays: settings_.allDisplays = !settings_.allDisplays; break;
+        case resizeMode:
+            resizeMode_ = !resizeMode_;
+            if (resizeMode_) settings_.visible = true;
+            for (auto& scene : scenes_) scene->setResizeMode(resizeMode_, settings_.lockAspect);
+            break;
+        case lockAspect:
+            settings_.lockAspect = !settings_.lockAspect;
+            for (auto& scene : scenes_) scene->setResizeMode(resizeMode_, settings_.lockAspect);
+            break;
+        case shrinkRug:
+        case growRug:
+        case fitRug:
+        case exactRug:
+        case defaultRugSize:
+            if (auto* scene = sceneAt(at)) {
+                if (command == exactRug) {
+                    DimensionsDialog input{scene->dimensions(), scene->area(), {}, settings_.lockAspect};
+                    const auto monitor = scene->monitor().device;
+                    if (DialogBoxParamW(instance_, MAKEINTRESOURCEW(202), window_, dimensionsDialogProc,
+                        reinterpret_cast<LPARAM>(&input)) == IDOK) {
+                        const auto current = std::ranges::find_if(scenes_, [&](const auto& candidate) {
+                            return candidate->monitor().device == monitor;
+                        });
+                        if (current != scenes_.end()) (*current)->setDimensions(input.result);
+                    }
+                } else if (command == fitRug) scene->fit();
+                else if (command == defaultRugSize) scene->setPreset(1);
+                else scene->adjustSize(command == growRug ? 1.15f : 1.0f / 1.15f);
+            }
+            break;
         case toggleShadows:
             settings_.shadows = !settings_.shadows;
             for (auto& scene : scenes_) scene->setStyle(settings_);
@@ -432,7 +538,7 @@ private:
         case mediumSize:
         case largeSize:
             settings_.size = static_cast<int>(command - smallSize);
-            scenes_.clear();
+            for (auto& scene : scenes_) scene->setPreset(settings_.size);
             break;
         default: return;
         }
@@ -443,7 +549,7 @@ private:
     HINSTANCE instance_;
     HWND window_{}, fixture_{}, anchor_{};
     bool smoke_, liveShell_, iconSmoke_, trayAdded_{}, trayVersion4_{}, ordered_{}, animating_{}, recovered_{},
-        scanReceived_{}, customReady_{}, nativeInitiallyVisible_{};
+        scanReceived_{}, customReady_{}, nativeInitiallyVisible_{}, resizeMode_{};
     UINT taskbarCreated_{}, scanTick_{};
     unsigned animationFrames_{};
     Settings settings_;
