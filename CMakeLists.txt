@@ -29,7 +29,8 @@ endif()
 
 if(WIN32)
     enable_language(RC)
-    add_library(rug_win STATIC src/win/overlay.cpp src/win/desktop.cpp src/win/icon_layout.cpp src/win/settings.cpp)
+    add_library(rug_win STATIC src/win/overlay.cpp src/win/desktop.cpp src/win/icon_layout.cpp
+        src/win/icon_guard.cpp src/win/icon_layer.cpp src/win/settings.cpp)
     target_include_directories(rug_win PUBLIC src)
     target_compile_definitions(rug_win PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
     target_link_libraries(rug_win PUBLIC rug_core user32 gdi32 shcore shell32 advapi32 ole32 uuid comctl32)
@@ -54,9 +55,10 @@ if(WIN32)
         add_test(NAME explorer_icons COMMAND desktop_tests --shell)
         add_test(NAME application COMMAND UnderTheRug --smoke-test)
         add_test(NAME explorer_application COMMAND UnderTheRug --shell-smoke-test)
-        set_tests_properties(desktop explorer_icons application explorer_application
+        add_test(NAME explorer_icon_mode COMMAND UnderTheRug --icon-mode-smoke-test)
+        set_tests_properties(desktop explorer_icons application explorer_application explorer_icon_mode
             PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 15)
-        set_tests_properties(overlay explorer_overlay application explorer_application
+        set_tests_properties(overlay explorer_overlay application explorer_application explorer_icon_mode
             PROPERTIES RESOURCE_LOCK desktop_windows)
     endif()
 endif()

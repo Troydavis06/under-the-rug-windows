@@ -15,11 +15,12 @@ std::uint32_t encode(Settings s) {
     return version | static_cast<std::uint32_t>(s.size) |
         (static_cast<std::uint32_t>(s.texture) << 2) |
         (s.icons ? 1u << 4 : 0) | (s.allDisplays ? 1u << 5 : 0) |
-        (s.visible ? 1u << 6 : 0) | (s.shadows ? 1u << 7 : 0);
+        (s.visible ? 1u << 6 : 0) | (s.shadows ? 1u << 7 : 0) |
+        (s.customIcons ? 1u << 8 : 0);
 }
 
 Settings decode(std::uint32_t value) {
-    if ((value & 0xffffff00u) != version) return {};
+    if ((value & 0xfffffe00u) != version) return {};
     Settings result;
     const int size = static_cast<int>(value & 3u);
     const int texture = static_cast<int>((value >> 2) & 3u);
@@ -29,6 +30,7 @@ Settings decode(std::uint32_t value) {
     result.allDisplays = (value & (1u << 5)) != 0;
     result.visible = (value & (1u << 6)) != 0;
     result.shadows = (value & (1u << 7)) != 0;
+    result.customIcons = (value & (1u << 8)) != 0;
     return result;
 }
 

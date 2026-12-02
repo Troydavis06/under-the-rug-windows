@@ -1,7 +1,18 @@
-#include <winver.h>
+#include <windows.h>
 
 1 24 "app.manifest"
 101 ICON "rug.ico"
+
+201 DIALOGEX 0, 0, 195, 63
+STYLE DS_SETFONT | DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Rename desktop item"
+FONT 9, "Segoe UI"
+BEGIN
+    LTEXT "Name", -1, 8, 10, 37, 10
+    EDITTEXT 1101, 46, 8, 139, 14, ES_AUTOHSCROLL
+    DEFPUSHBUTTON "Rename", IDOK, 77, 38, 52, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 134, 38, 52, 15
+END
 
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 1,0,0,0

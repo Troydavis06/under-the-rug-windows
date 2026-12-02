@@ -69,6 +69,7 @@ LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
     case WM_CONTEXTMENU:
         PostMessageW(controller_, sceneMenu, 0, lparam);
         return 0;
+    case WM_LBUTTONDBLCLK:
     case WM_LBUTTONDOWN: {
         POINT mouse{GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam)};
         if (!ClientToScreen(hwnd, &mouse)) return 0;

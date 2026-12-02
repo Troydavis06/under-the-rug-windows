@@ -11,6 +11,7 @@ struct Settings {
     bool allDisplays{true};
     bool visible{true};
     bool shadows{true};
+    bool customIcons{};
     bool operator==(const Settings&) const = default;
 };
 

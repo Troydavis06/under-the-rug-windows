@@ -12,6 +12,10 @@ A woven rug sits on your Windows desktop and drapes over the icons underneath. G
 
 The rug covers only the part of the desktop it occupies. Click outside its fabric, or use **Hide rug** to reach icons underneath. **Reset placement** returns it to the desktop icon cluster, when available. Size, material, visibility, shadows, icon bumps, and display scope are saved per user.
 
+Choose **Arrange icons freely** from the tray menu to use the optional icon layer. Drag icons to place or overlap them. Ctrl-click to select multiple items, use Tab or the arrow keys to navigate, and double-click or press Enter to open an item. Right-click for Windows Shell actions. F2 renames the selected item, Delete invokes the Shell's delete command, and Alt-drag starts a Windows file drag. Ordinary dragging changes the layout only. The layer stays usable when the rug is hidden.
+
+Choose **Restore Explorer icons** to return to your native desktop layout. Road Rug saves its own positions under `HKCU\Software\UnderTheRug` and temporarily hides the native icon list while its custom layer is active. A separate process restores native visibility if the app exits unexpectedly.
+
 ## Build and test
 
 Use Windows 10 or 11 x64, Visual Studio 2022 with **Desktop development with C++**, a Windows 10 or 11 SDK, and CMake 3.21 or newer. Run these commands from the repository in a Visual Studio Developer PowerShell.
