@@ -6,6 +6,9 @@
 * Planned order is audit, remediation, startup, configuration, monitor restoration, installer, integration and release. The installer phase follows the application APIs it needs.
 * Security hardening includes verified instance peers and typed messages, fail-closed Explorer ownership checks, DLL search restrictions, CFG, allocation limits and filename validation. All 14 Release checks passed.
 * Startup uses an inspected current-user Shell link and a quiet `--startup` entry point. Link tests verified registration, switching copies, permission failure through an unavailable folder, and preservation of conflicting files.
+* Configuration now migrates legacy HKCU values into a bounded, checksummed snapshot under Local AppData. Completed interactions checkpoint geometry after settling, and the application flushes pending changes during orderly shutdown. A validated previous snapshot survives corrupt or interrupted saves.
+* All 16 MSVC Release checks passed. The new configuration tests exercise Unicode Shell identifiers, exact overlapping coordinates, truncated and corrupted payloads, an interrupted stage, denied sharing, future schemas, hard links, and selective settings removal.
+* The next phase will bind rug and icon positions to monitor device interfaces, test layout fallback, and expose restore preferences in Settings.
 
 ## Road Rug improvements
 

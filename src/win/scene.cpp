@@ -30,15 +30,21 @@ LPCWSTR resizeCursor(ResizeDirection direction) {
 
 } // namespace
 
-Scene::Scene(Monitor monitor, Settings settings, HWND controller, bool persist)
+Scene::Scene(Monitor monitor, Settings settings, HWND controller, ConfigurationStore* store, const RugPose* pose)
     : monitor_(monitor), controller_(controller), scale_(static_cast<float>(monitor.dpi) / 96.0f),
       area_{static_cast<float>(monitor.work.right - monitor.work.left) / scale_,
           static_cast<float>(monitor.work.bottom - monitor.work.top) / scale_},
-      targetSize_(persist ? constrainRugSize(loadRugDimensions(monitor.device).value_or(
-          clothSize(area_, settings.size)), area_) : constrainRugSize(clothSize(area_, settings.size), area_)),
+      targetSize_(constrainRugSize(pose && settings.restoreDimensions ?
+          pose->dimensions : clothSize(area_, settings.size), area_)),
       cloth_(area_, targetSize_, std::clamp(static_cast<int>(targetSize_.x / 30) + 1, 33, 65)),
       material_(static_cast<Material>(settings.texture)),
-      shadows_(settings.shadows), persist_(persist), lockAspect_(settings.lockAspect) {}
+      store_(store), shadows_(settings.shadows), lockAspect_(settings.lockAspect) {
+    if (pose && pose->center && settings.restorePosition) {
+        placed_ = true;
+        angle_ = pose->angle;
+        cloth_.reset(restoreRugCenter(area_, *pose->center), angle_, 0.0f);
+    }
+}
 
 Scene::~Scene() {
     endResize(true);
@@ -66,6 +72,7 @@ void Scene::reset() {
     endGrab();
     angle_ = 0.0f;
     cloth_.reset(rugPlacement(area_, cloth_.size(), bumps_), angle_, 28.0f);
+    positionChanged();
     wake();
 }
 
@@ -100,9 +107,7 @@ void Scene::requestSize(Vec2 desired, Vec2 pivot, bool finish) {
     targetSize_ = constrainRugSize(desired, area_);
     resizePivot_ = pivot;
     sizeCommit_ = finish;
-    if (finish && persist_ && !saveRugDimensions(monitor_.device, targetSize_)) {
-        OutputDebugStringW(L"Under the Rug: unable to save rug dimensions.\n");
-    }
+    if (finish) positionChanged();
     wake();
 }
 
@@ -192,6 +197,7 @@ LRESULT Scene::message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
                 (std::numbers::pi_v<float> / (WHEEL_DELTA * 12.0f));
             cloth_.rotate(turn);
             angle_ = std::remainder(angle_ + turn, 2 * std::numbers::pi_v<float>);
+            positionChanged();
             wake();
         }
         return 0;
@@ -209,7 +215,21 @@ Vec2 Scene::local(POINT at) const {
 void Scene::endGrab() {
     if (!cloth_.grabbed()) return;
     cloth_.release();
+    positionChanged();
     if (GetCapture() == layer_.handle()) ReleaseCapture();
+}
+
+void Scene::positionChanged() {
+    if (store_) checkpointSteps_ = 40;
+}
+
+void Scene::checkpoint() {
+    if (!store_ || (!checkpointSteps_ && !cloth_.grabbed() && !resizeHandle_)) return;
+    const auto center = cloth_.center();
+    store_->setPose({monitor_.device,
+        Vec2{std::clamp(center.x / area_.x, 0.0f, 1.0f), std::clamp(center.y / area_.y, 0.0f, 1.0f)},
+        targetSize_, angle_});
+    checkpointSteps_ = 0;
 }
 
 Vec2 Scene::handleCenter(ResizeDirection direction) const {
@@ -294,6 +314,10 @@ bool Scene::tick(int steps) {
         cloth_.step();
         quietFrames_ = cloth_.grabbed() || resizeHandle_ || cloth_.size() != targetSize_ ||
             cloth_.speed() >= 2.0f ? 0 : quietFrames_ + 1;
+        if (checkpointSteps_ && !cloth_.grabbed() && !resizeHandle_) {
+            if (checkpointSteps_ == 1 || quietFrames_ >= 15) checkpoint();
+            else --checkpointSteps_;
+        }
     }
     if (draw()) return true;
     quietFrames_ = 0;

@@ -1,4 +1,5 @@
 #include "win/icon_layer.hpp"
+#include "win/configuration.hpp"
 
 #include "win/icon_guard.hpp"
 #include "win/shell_item.hpp"
@@ -195,9 +196,9 @@ INT_PTR CALLBACK renameDialogProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM
 
 class IconLayer::State final : public OverlayEvents {
 public:
-    State(HINSTANCE instance, HWND controller, bool persist)
-        : instance_(instance), controller_(controller), persist_(persist),
-          layout_(persist ? loadIconLayout() : IconLayout{}) {}
+    State(HINSTANCE instance, HWND controller, ConfigurationStore* store)
+        : instance_(instance), controller_(controller), store_(store),
+          layout_(store && store->state().settings.persistIcons ? store->state().icons : IconLayout{}) {}
 
     bool refresh(HWND anchor, bool rescan) {
         const HWND native = nativeIconWindow(anchor);
@@ -533,9 +534,7 @@ private:
 
     void changed(bool save) {
         if (!paint()) suspend();
-        if (save && persist_ && !saveIconLayout(layout_)) {
-            OutputDebugStringW(L"Under the Rug: unable to save icon positions.\n");
-        }
+        if (save && store_ && store_->state().settings.persistIcons) store_->setIcons(layout_);
         PostMessageW(controller_, iconLayoutChanged, 0, 0);
     }
 
@@ -835,7 +834,7 @@ private:
 
     HINSTANCE instance_;
     HWND controller_;
-    bool persist_;
+    ConfigurationStore* store_;
     NativeIconGuard guard_;
     IconLayout layout_;
     ComPtr<IShellFolder> desktop_;
@@ -849,8 +848,8 @@ private:
     bool moved_{}, raised_{}, menuOpen_{};
 };
 
-IconLayer::IconLayer(HINSTANCE instance, HWND controller, bool persist)
-    : state_(std::make_unique<State>(instance, controller, persist)) {}
+IconLayer::IconLayer(HINSTANCE instance, HWND controller, ConfigurationStore* store)
+    : state_(std::make_unique<State>(instance, controller, store)) {}
 
 IconLayer::~IconLayer() { state_->suspend(); }
 bool IconLayer::refresh(HWND anchor, bool rescan) { return state_->refresh(anchor, rescan); }

@@ -3,7 +3,7 @@
 #include "render.hpp"
 #include "resize.hpp"
 #include "win/desktop.hpp"
-#include "win/settings.hpp"
+#include "win/configuration.hpp"
 
 namespace rug::win {
 
@@ -13,7 +13,8 @@ inline constexpr UINT sceneWindowsChanged = WM_APP + 6;
 
 class Scene final : public OverlayEvents {
 public:
-    Scene(Monitor monitor, Settings settings, HWND controller, bool persist = true);
+    Scene(Monitor monitor, Settings settings, HWND controller, ConfigurationStore* store,
+        const RugPose* pose = nullptr);
     ~Scene() override;
     bool start(HINSTANCE instance);
     bool tick(int steps);
@@ -33,6 +34,7 @@ public:
     Vec2 area() const { return area_; }
     bool exerciseResize(std::optional<POINT> above = {});
     void reset();
+    void checkpoint();
     void hide();
     LRESULT message(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) override;
 
@@ -48,6 +50,7 @@ private:
     void beginResize(POINT screen, ResizeDirection direction);
     void moveResize(POINT screen);
     void endResize(bool save);
+    void positionChanged();
     Vec2 handleCenter(ResizeDirection direction) const;
 
     Monitor monitor_;
@@ -63,9 +66,10 @@ private:
     Vec2 resizeStart_, sizeAtStart_, resizePivot_;
     std::optional<ResizeDirection> resizeHandle_;
     float grabHeight_{}, angle_{};
-    int quietFrames_{}, grabButton_{VK_LBUTTON};
+    int quietFrames_{}, grabButton_{VK_LBUTTON}, checkpointSteps_{};
     Material material_;
-    bool shadows_, persist_, resizeMode_{}, lockAspect_, sizeCommit_{}, handlesReady_{},
+    ConfigurationStore* store_;
+    bool shadows_, resizeMode_{}, lockAspect_, sizeCommit_{}, handlesReady_{},
         placed_{}, ready_{}, shadowReady_{};
     LayeredWindow layer_, shadowLayer_, handleLayer_;
 };

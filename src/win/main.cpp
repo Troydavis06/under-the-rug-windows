@@ -95,13 +95,33 @@ class Application {
 public:
     Application(HINSTANCE instance, bool smoke, bool liveShell, bool iconSmoke)
         : instance_(instance), smoke_(smoke), liveShell_(liveShell),
-          iconSmoke_(iconSmoke), settings_(smoke ? Settings{} : loadSettings()) {
+          iconSmoke_(iconSmoke), store_(!smoke), settings_(store_.state().settings) {
+        resizeMode_ = settings_.resizeHandles;
         if (iconSmoke_) settings_.customIcons = true;
+        if (!smoke_) {
+            store_.log("Application started");
+            switch (store_.source()) {
+            case ConfigSource::primary: store_.log("Configuration loaded"); break;
+            case ConfigSource::backup: store_.log("Configuration recovered from previous snapshot"); break;
+            case ConfigSource::migrated: store_.log("Configuration initialized with legacy preferences"); break;
+            case ConfigSource::damaged: store_.log("Configuration damaged, using defaults"); break;
+            case ConfigSource::unavailable: store_.log("Configuration storage unavailable"); break;
+            case ConfigSource::newer: store_.log("Newer configuration schema, saving disabled"); break;
+            default: break;
+            }
+            store_.log(StartupRegistration().status() == StartupStatus::enabled ?
+                "Startup shortcut enabled" : "Startup shortcut is not active for this copy");
+        }
     }
 
     ~Application() {
         customLayer_.reset();
         if (trayAdded_) tray(NIM_DELETE);
+        try {
+            saveSession();
+        } catch (const std::exception&) {
+            OutputDebugStringW(L"Road Rug could not save its configuration.\n");
+        }
         scenes_.clear();
         if (fixture_) DestroyWindow(fixture_);
         if (window_) DestroyWindow(window_);
@@ -289,7 +309,10 @@ private:
             if (!settings_.visible) change(toggleRug);
             return 0;
         case WM_ENDSESSION:
-            if (wparam) PostQuitMessage(0);
+            if (wparam) {
+                saveSession();
+                PostQuitMessage(0);
+            }
             return 0;
         case WM_CLOSE:
             EndMenu();
@@ -307,6 +330,7 @@ private:
         }
         const HWND current = smoke_ && !liveShell_ ? fixture_ : desktopAnchor();
         if (current != anchor_) {
+            if (!smoke_) store_.log(current ? "Explorer desktop attached" : "Explorer desktop unavailable");
             anchor_ = current;
             icons_.clear();
             for (auto& scene : scenes_) scene->setIcons({});
@@ -315,7 +339,7 @@ private:
         }
         const bool rescan = scanTick_++ % 5 == 0;
         if (settings_.customIcons && current) {
-            if (!customLayer_) customLayer_ = std::make_unique<IconLayer>(instance_, window_, !smoke_);
+            if (!customLayer_) customLayer_ = std::make_unique<IconLayer>(instance_, window_, smoke_ ? nullptr : &store_);
             customReady_ = customLayer_->refresh(current, rescan);
             if (customReady_) {
                 if (rescan || icons_.empty()) useCustomBumps();
@@ -341,6 +365,34 @@ private:
             customReady_ = false;
         }
         if (!updateTimer()) PostQuitMessage(1);
+        flushConfiguration();
+    }
+
+    void flushConfiguration(bool force = false) {
+        const bool pending = store_.pending();
+        if (!store_.flush(force)) {
+            store_.log("Configuration save failed, previous snapshots retained");
+            if (!storageWarning_ && trayAdded_) {
+                NOTIFYICONDATAW alert{};
+                alert.cbSize = sizeof(alert);
+                alert.hWnd = window_;
+                alert.uID = trayId;
+                alert.uFlags = NIF_INFO;
+                alert.dwInfoFlags = NIIF_WARNING;
+                wcscpy_s(alert.szInfoTitle, L"Road Rug settings");
+                wcscpy_s(alert.szInfo, L"Settings could not be saved. Your previous configuration is still available when it can be read.");
+                Shell_NotifyIconW(NIM_MODIFY, &alert);
+                storageWarning_ = true;
+            }
+        } else if (pending && !store_.pending()) {
+            store_.log("Configuration saved");
+            storageWarning_ = false;
+        }
+    }
+
+    void saveSession() {
+        for (auto& scene : scenes_) scene->checkpoint();
+        flushConfiguration(true);
     }
 
     void useCustomBumps() {
@@ -358,6 +410,7 @@ private:
                 return sameDisplay(s->monitor(), m);
             });
         if (same) return;
+        if (!smoke_) store_.log("Display configuration changed");
         std::vector<std::unique_ptr<Scene>> updated;
         for (auto display : displays) {
             const auto existing = std::ranges::find_if(scenes_, [&](const auto& scene) {
@@ -366,13 +419,19 @@ private:
             if (existing != scenes_.end()) {
                 updated.push_back(std::move(*existing));
             } else {
-                auto scene = std::make_unique<Scene>(display, settings_, window_, !smoke_);
+                const auto previous = std::ranges::find_if(scenes_, [&](const auto& item) {
+                    return item && item->monitor().device == display.device;
+                });
+                if (previous != scenes_.end()) (*previous)->checkpoint();
+                auto scene = std::make_unique<Scene>(display, settings_, window_, smoke_ ? nullptr : &store_,
+                    store_.pose(display.device));
                 if (!scene->start(instance_)) continue;
                 scene->setIcons(icons_);
                 scene->setResizeMode(resizeMode_, settings_.lockAspect);
                 updated.push_back(std::move(scene));
             }
         }
+        for (auto& scene : scenes_) if (scene) scene->checkpoint();
         scenes_ = std::move(updated);
     }
 
@@ -512,9 +571,10 @@ private:
             const StartupRegistration startup;
             const bool enable = startup.status() != StartupStatus::enabled;
             if (!startup.setEnabled(enable)) {
+                store_.log("Startup shortcut update failed");
                 MessageBoxW(window_, startupStatusText(startup.status()), L"Could not change Road Rug startup",
                     MB_OK | MB_ICONWARNING);
-            }
+            } else store_.log(enable ? "Startup shortcut enabled" : "Startup shortcut disabled");
             return;
         }
         case quit: PostQuitMessage(0); return;
@@ -525,6 +585,7 @@ private:
         case toggleDisplays: settings_.allDisplays = !settings_.allDisplays; break;
         case resizeMode:
             resizeMode_ = !resizeMode_;
+            settings_.resizeHandles = resizeMode_;
             if (resizeMode_) settings_.visible = true;
             for (auto& scene : scenes_) scene->setResizeMode(resizeMode_, settings_.lockAspect);
             break;
@@ -590,16 +651,17 @@ private:
             break;
         default: return;
         }
-        if (!saveSettings(settings_)) OutputDebugStringW(L"Under the Rug: unable to save settings.\n");
+        store_.setSettings(settings_);
         refreshShell();
     }
 
     HINSTANCE instance_;
     HWND window_{}, fixture_{}, anchor_{};
     bool smoke_, liveShell_, iconSmoke_, trayAdded_{}, trayVersion4_{}, ordered_{}, animating_{}, recovered_{},
-        scanReceived_{}, customReady_{}, nativeInitiallyVisible_{}, resizeMode_{};
+        scanReceived_{}, customReady_{}, nativeInitiallyVisible_{}, resizeMode_{}, storageWarning_{};
     UINT taskbarCreated_{}, scanTick_{};
     unsigned animationFrames_{};
+    ConfigurationStore store_;
     Settings settings_;
     IconScanner scanner_;
     std::unique_ptr<IconLayer> customLayer_;

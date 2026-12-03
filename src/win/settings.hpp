@@ -17,14 +17,18 @@ struct Settings {
     bool shadows{true};
     bool customIcons{};
     bool lockAspect{true};
+    bool launchQuiet{true};
+    bool restorePosition{true};
+    bool restoreDimensions{true};
+    bool persistIcons{true};
+    bool resizeHandles{};
+    int textureScale{1};
     bool operator==(const Settings&) const = default;
 };
 
 std::uint32_t encode(Settings settings);
 Settings decode(std::uint32_t value);
 Settings loadSettings();
-bool saveSettings(Settings settings);
 std::optional<Vec2> loadRugDimensions(std::wstring_view display);
-bool saveRugDimensions(std::wstring_view display, Vec2 dimensions);
 
 } // namespace rug::win
