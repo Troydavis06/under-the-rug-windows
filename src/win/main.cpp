@@ -113,7 +113,7 @@ public:
             case ConfigSource::newer: store_.log("Newer configuration schema, saving disabled"); break;
             default: break;
             }
-            store_.log(StartupRegistration().status() == StartupStatus::enabled ?
+            store_.log(ShortcutRegistration().status() == ShortcutStatus::enabled ?
                 "Startup shortcut enabled" : "Startup shortcut is not active for this copy");
         }
     }
@@ -559,7 +559,7 @@ private:
         AppendMenuW(popup, MF_STRING | (settings_.allDisplays ? MF_CHECKED : 0),
             toggleDisplays, L"&All displays");
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
-        AppendMenuW(popup, MF_STRING | (StartupRegistration().status() == StartupStatus::enabled ? MF_CHECKED : 0),
+        AppendMenuW(popup, MF_STRING | (ShortcutRegistration().status() == ShortcutStatus::enabled ? MF_CHECKED : 0),
             toggleStartup, L"Launch Road Rug at Windows startup");
         AppendMenuW(popup, MF_STRING, openSettings, L"&Settings...");
         AppendMenuW(popup, MF_STRING, quit, L"&Quit Road Rug");
@@ -582,7 +582,7 @@ private:
     }
 
     void setStartup(bool enable) {
-        const StartupRegistration startup;
+        const ShortcutRegistration startup;
         if (!startup.setEnabled(enable)) {
             store_.log("Startup shortcut update failed");
             MessageBoxW(window_, startupStatusText(startup.status()), L"Could not change Road Rug startup",
@@ -597,7 +597,7 @@ private:
             if (dialog_->window) SetForegroundWindow(dialog_->window);
             return;
         }
-        Preferences data{settings_, StartupRegistration().status(), store_};
+        Preferences data{settings_, ShortcutRegistration().status(), store_};
         dialog_ = &data;
         const bool applied = editPreferences(instance_, window_, data);
         dialog_ = nullptr;
@@ -616,7 +616,7 @@ private:
             flushConfiguration(true);
             return;
         }
-        if (data.registerStartup != (data.startup == StartupStatus::enabled)) setStartup(data.registerStartup);
+        if (data.registerStartup != (data.startup == ShortcutStatus::enabled)) setStartup(data.registerStartup);
         if (data.settings.persistIcons != settings_.persistIcons && customLayer_ && !customLayer_->busy()) {
             customLayer_.reset();
             customReady_ = false;
@@ -644,7 +644,7 @@ private:
     void change(UINT command, POINT at = {}) {
         switch (command) {
         case toggleStartup:
-            setStartup(StartupRegistration().status() != StartupStatus::enabled);
+            setStartup(ShortcutRegistration().status() != ShortcutStatus::enabled);
             return;
         case openSettings: preferences(); return;
         case quit: PostQuitMessage(0); return;
@@ -752,11 +752,22 @@ struct InstanceLock {
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) try {
+int WINAPI wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE, _In_ PWSTR, _In_ int) try {
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return 1;
-    const std::wstring_view command(commandLine);
-    constexpr std::wstring_view watcher = L"--watch-icons ";
-    if (command.starts_with(watcher)) return watchNativeIcons(command.substr(watcher.size()));
+    int count{};
+    auto* values = CommandLineToArgvW(GetCommandLineW(), &count);
+    const std::unique_ptr<void, decltype(&LocalFree)> arguments(values, LocalFree);
+    if (!values || count < 1) return 1;
+    const std::wstring_view command(count > 1 ? values[1] : L"");
+    if (command == L"--watch-icons" && count == 7) {
+        std::wstring watcher;
+        for (int index = 2; index < count; ++index) {
+            if (!watcher.empty()) watcher.push_back(L' ');
+            watcher.append(values[index]);
+        }
+        return watchNativeIcons(watcher);
+    }
+    if (count > 2) return 2;
     const bool iconSmoke = command == L"--icon-mode-smoke-test";
     const bool liveShell = iconSmoke || command == L"--shell-smoke-test";
     const bool smoke = liveShell || command == L"--smoke-test";
@@ -771,7 +782,21 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) try {
     if (FAILED(ole.result)) return 1;
     if (command == L"--enable-startup" || command == L"--disable-startup") {
         const bool enable = command == L"--enable-startup";
-        return StartupRegistration().setEnabled(enable, !enable) ? 0 : 1;
+        return ShortcutRegistration().setEnabled(enable, !enable) ? 0 : 1;
+    }
+    if (command == L"--startup-state") {
+        const auto state = ShortcutRegistration().status();
+        return state == ShortcutStatus::enabled ? 0 : (state == ShortcutStatus::unavailable ? 1 : 2);
+    }
+    if (command == L"--enable-desktop-shortcut" || command == L"--disable-desktop-shortcut") {
+        const bool enable = command == L"--enable-desktop-shortcut";
+        return ShortcutRegistration(ShortcutFolder::desktop).setEnabled(enable, !enable) ? 0 : 1;
+    }
+    if (command == L"--remove-settings") {
+        const InstanceLock lock{CreateMutexW(nullptr, FALSE, instanceMutex)};
+        if (!lock.handle || GetLastError() == ERROR_ALREADY_EXISTS) return 1;
+        if (!ConfigurationStore::removeSavedFiles(configurationFolder())) return 1;
+        return removeLegacySettings() ? 0 : 1;
     }
     const bool automatic = command == L"--startup";
     const bool settings = command == L"--settings";

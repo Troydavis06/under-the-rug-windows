@@ -230,22 +230,28 @@ void startupRegistration() {
     fs::create_directory(other);
     std::ofstream(exe) << "fixture";
     std::ofstream(other / exe.filename()) << "other fixture";
-    const StartupRegistration startup(fixture.folder, exe), another(fixture.folder, other / exe.filename());
-    require(startup.status() == StartupStatus::disabled && startup.setEnabled(true) &&
-        startup.status() == StartupStatus::enabled, "startup was not registered or verified");
-    require(another.status() == StartupStatus::otherCopy && another.setEnabled(false, true) &&
-        startup.status() == StartupStatus::enabled, "uninstall removed another copy's startup shortcut");
-    require(another.setEnabled(true) && another.status() == StartupStatus::enabled &&
-        startup.status() == StartupStatus::otherCopy && another.setEnabled(false),
+    const ShortcutRegistration startup(fixture.folder, exe), another(fixture.folder, other / exe.filename());
+    require(startup.status() == ShortcutStatus::disabled && startup.setEnabled(true) &&
+        startup.status() == ShortcutStatus::enabled, "startup was not registered or verified");
+    require(another.status() == ShortcutStatus::otherCopy && another.setEnabled(false, true) &&
+        startup.status() == ShortcutStatus::enabled, "uninstall removed another copy's startup shortcut");
+    require(another.setEnabled(true) && another.status() == ShortcutStatus::enabled &&
+        startup.status() == ShortcutStatus::otherCopy && another.setEnabled(false),
         "startup did not switch or disable");
-    const auto path = fixture.folder / startupLinkName;
+    const auto path = fixture.folder / roadRugShortcutName;
     std::ofstream(path) << "foreign file";
-    require(startup.status() == StartupStatus::conflict && !startup.setEnabled(true) &&
-        !startup.setEnabled(false) && fs::file_size(path) == 12,
+    require(startup.status() == ShortcutStatus::conflict && !startup.setEnabled(true) &&
+        !startup.setEnabled(false) && startup.setEnabled(false, true) && fs::file_size(path) == 12,
         "startup touched an unrelated or malformed shortcut");
-    const StartupRegistration unavailable(fixture.folder / L"missing", exe);
-    require(unavailable.status() == StartupStatus::unavailable && !unavailable.setEnabled(true),
+    const ShortcutRegistration unavailable(fixture.folder / L"missing", exe);
+    require(unavailable.status() == ShortcutStatus::unavailable && !unavailable.setEnabled(true),
         "startup accepted a missing folder");
+    require(fs::remove(path), "could not remove disposable malformed link");
+    const ShortcutRegistration desktop(fixture.folder, exe, ShortcutFolder::desktop);
+    require(desktop.setEnabled(true) && desktop.status() == ShortcutStatus::enabled &&
+        startup.status() == ShortcutStatus::conflict && startup.setEnabled(false, true) &&
+        desktop.status() == ShortcutStatus::enabled && desktop.setEnabled(false, true),
+        "desktop shortcut is isolated from startup and safely removed");
     std::cout << "Owned Startup link creation, target validation, migration, disable and conflict handling passed\n";
 }
 

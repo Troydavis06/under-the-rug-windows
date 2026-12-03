@@ -30,5 +30,6 @@ std::uint32_t encode(Settings settings);
 Settings decode(std::uint32_t value);
 Settings loadSettings();
 std::optional<Vec2> loadRugDimensions(std::wstring_view display);
+bool removeLegacySettings();
 
 } // namespace rug::win
