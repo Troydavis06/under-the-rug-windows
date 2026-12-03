@@ -1,6 +1,7 @@
 #include "win/scene.hpp"
 #include "win/icon_guard.hpp"
 #include "win/icon_layer.hpp"
+#include "win/instance.hpp"
 
 #include <ole2.h>
 #include <shellapi.h>
@@ -17,7 +18,6 @@ namespace {
 using namespace rug::win;
 using Clock = std::chrono::steady_clock;
 
-constexpr wchar_t controllerClass[] = L"UnderTheRug.Controller";
 constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT showRug = WM_APP + 4;
 constexpr UINT_PTR animationTimer = 1;
@@ -146,6 +146,7 @@ private:
         window_ = CreateWindowExW(WS_EX_TOOLWINDOW, controllerClass, L"Under the Rug", WS_POPUP,
             0, 0, 0, 0, nullptr, nullptr, instance_, this);
         if (!window_) return false;
+        if (!SetPropW(window_, protocolProperty, reinterpret_cast<HANDLE>(1))) return false;
         taskbarCreated_ = RegisterWindowMessageW(L"TaskbarCreated");
         if (smoke_ && !liveShell_) {
             fixture_ = fixtureWindow();
@@ -214,6 +215,18 @@ private:
             return 0;
         }
         switch (id) {
+        case WM_COPYDATA: {
+            const auto* data = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+            if (!data || data->cbData != sizeof(DWORD) || !data->lpData ||
+                !isProductPeer(reinterpret_cast<HWND>(wparam))) return 0;
+            const auto action = decodeInstanceAction(data->dwData,
+                {static_cast<const std::byte*>(data->lpData), data->cbData});
+            if (!action) return 0;
+            return PostMessageW(hwnd, *action == InstanceAction::quit ? WM_CLOSE : showRug, 0, 0);
+        }
+        case WM_NCDESTROY:
+            RemovePropW(hwnd, protocolProperty);
+            return DefWindowProcW(hwnd, id, wparam, lparam);
         case WM_DISPLAYCHANGE:
         case WM_DPICHANGED:
         case WM_SETTINGCHANGE:
@@ -594,22 +607,20 @@ struct InstanceLock {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
+    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return 1;
     const std::wstring_view command(commandLine);
     constexpr std::wstring_view watcher = L"--watch-icons ";
     if (command.starts_with(watcher)) return watchNativeIcons(command.substr(watcher.size()));
     const bool iconSmoke = command == L"--icon-mode-smoke-test";
     const bool liveShell = iconSmoke || command == L"--shell-smoke-test";
     const bool smoke = liveShell || command == L"--smoke-test";
-    if (command == L"--quit") {
-        if (const HWND existing = FindWindowW(controllerClass, nullptr)) {
-            PostMessageW(existing, WM_CLOSE, 0, 0);
-        }
-        return 0;
+    if (command == L"--quit" || command == L"--quit-installed") {
+        const bool installed = command == L"--quit-installed";
+        return requestExisting(InstanceAction::quit, installed, installed) == InstanceResult::rejected ? 1 : 0;
     }
-    const InstanceLock lock{smoke ? nullptr : CreateMutexW(nullptr, FALSE, L"Local\\UnderTheRug.Windows")};
+    const InstanceLock lock{smoke ? nullptr : CreateMutexW(nullptr, FALSE, instanceMutex)};
     if (!smoke && lock.handle && GetLastError() == ERROR_ALREADY_EXISTS) {
-        if (const HWND existing = FindWindowW(controllerClass, nullptr)) PostMessageW(existing, showRug, 0, 0);
-        return 0;
+        return requestExisting(InstanceAction::show) == InstanceResult::accepted ? 0 : 1;
     }
     if (!smoke && !lock.handle) return 1;
     struct OleScope {

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <exception>
 
 namespace rug::win {
 namespace {
@@ -127,8 +128,12 @@ bool LayeredWindow::create(HINSTANCE instance, bool clickThrough, OverlayEvents*
 
 bool LayeredWindow::reserve(int width, int height) {
     if (width <= stride_ && height <= rows_) return true;
-    const int stride = std::max(stride_, (width + 63) & ~63);
-    const int rows = std::max(rows_, (height + 63) & ~63);
+    int stride = std::max(stride_, (width + 63) & ~63);
+    int rows = std::max(rows_, (height + 63) & ~63);
+    if (static_cast<std::size_t>(stride) * rows > maxLayerPixels) {
+        stride = width;
+        rows = height;
+    }
     BITMAPINFO info{};
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = stride;
@@ -157,6 +162,7 @@ bool LayeredWindow::present(RECT bounds, std::span<const std::uint32_t> pixels) 
     const auto width = static_cast<std::int64_t>(bounds.right) - bounds.left;
     const auto height = static_cast<std::int64_t>(bounds.bottom) - bounds.top;
     if (!handle_ || width <= 0 || height <= 0 || width > 16384 || height > 16384 ||
+        width * height > static_cast<std::int64_t>(maxLayerPixels) ||
         pixels.size() != static_cast<std::size_t>(width * height)) return false;
     // Flush submissions that may still reference this selected GDI bitmap.
     GdiFlush();
@@ -186,7 +192,12 @@ LRESULT CALLBACK LayeredWindow::procedure(HWND hwnd, UINT id, WPARAM wparam, LPA
     }
     if (id == WM_ERASEBKGND) return 1;
     if (auto* events = reinterpret_cast<OverlayEvents*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) {
-        return events->message(hwnd, id, wparam, lparam);
+        try {
+            return events->message(hwnd, id, wparam, lparam);
+        } catch (const std::exception&) {
+            PostQuitMessage(1);
+            return 0;
+        }
     }
     return DefWindowProcW(hwnd, id, wparam, lparam);
 }

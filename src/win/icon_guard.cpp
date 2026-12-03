@@ -1,4 +1,5 @@
 #include "win/icon_guard.hpp"
+#include "win/desktop.hpp"
 
 #include <array>
 #include <commctrl.h>
@@ -14,11 +15,12 @@ struct Close {
 };
 using Handle = std::unique_ptr<void, Close>;
 
-bool sameView(HWND view, DWORD owner) {
+bool sameView(HWND view, DWORD owner, bool testFixture) {
     wchar_t type[40]{};
     DWORD actual{};
     return owner && GetWindowThreadProcessId(view, &actual) && actual == owner &&
-        GetClassNameW(view, type, static_cast<int>(std::size(type))) && !lstrcmpW(type, WC_LISTVIEWW);
+        GetClassNameW(view, type, static_cast<int>(std::size(type))) && !lstrcmpW(type, WC_LISTVIEWW) &&
+        (testFixture || nativeIconWindow(desktopAnchor()) == view);
 }
 
 bool setVisible(HWND view, bool visible) {
@@ -41,16 +43,20 @@ bool setVisible(HWND view, bool visible) {
 NativeIconGuard::~NativeIconGuard() { restore(); }
 
 bool NativeIconGuard::cover(HWND view) {
-    if (view_ == view && sameView(view_, owner_)) {
+    if (view_ == view && ownerProcess_ && WaitForSingleObject(ownerProcess_.get(), 0) == WAIT_TIMEOUT &&
+        sameView(view_, owner_, testFixture_)) {
         if (!process_ && !IsWindowVisible(view)) return true;
         if (process_ && WaitForSingleObject(process_, 0) == WAIT_TIMEOUT) return setVisible(view, false);
     }
     restore();
     DWORD owner{};
-    if (!GetWindowThreadProcessId(view, &owner) || !sameView(view, owner)) return false;
+    if (!GetWindowThreadProcessId(view, &owner) || !sameView(view, owner, testFixture_)) return false;
+    auto ownerProcess = kernelHandle(OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, TRUE, owner));
+    if (!ownerProcess || WaitForSingleObject(ownerProcess.get(), 0) != WAIT_TIMEOUT) return false;
     if (!IsWindowVisible(view)) {
         view_ = view;
         owner_ = owner;
+        ownerProcess_ = std::move(ownerProcess);
         return true;
     }
 
@@ -65,7 +71,7 @@ bool NativeIconGuard::cover(HWND view) {
     const auto value = [](const void* handle) { return std::to_wstring(reinterpret_cast<UINT_PTR>(handle)); };
     std::wstring command = L"\"" + std::wstring(exe.data(), copied) + L"\" --watch-icons " +
         value(parent.get()) + L" " + value(restoreEvent.get()) + L" " + value(ready.get()) + L" " +
-        value(view) + L" " + std::to_wstring(owner);
+        value(view) + L" " + value(ownerProcess.get());
     SIZE_T bytes{};
     InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
     if (!bytes) return false;
@@ -76,7 +82,7 @@ bool NativeIconGuard::cover(HWND view) {
     startup.StartupInfo.wShowWindow = SW_HIDE;
     startup.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(attributes.data());
     if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &bytes)) return false;
-    auto handles = std::array{parent.get(), restoreEvent.get(), ready.get()};
+    auto handles = std::array{parent.get(), restoreEvent.get(), ready.get(), ownerProcess.get()};
     PROCESS_INFORMATION result{};
     const bool launched = UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
         handles.data(), sizeof(handles), nullptr, nullptr) && CreateProcessW(exe.data(), command.data(),
@@ -92,6 +98,7 @@ bool NativeIconGuard::cover(HWND view) {
     }
     view_ = view;
     owner_ = owner;
+    ownerProcess_ = std::move(ownerProcess);
     process_ = process.release();
     restoreEvent_ = restoreEvent.release();
     if (setVisible(view, false)) return true;
@@ -102,7 +109,8 @@ bool NativeIconGuard::cover(HWND view) {
 void NativeIconGuard::restore() {
     if (restoreEvent_) {
         SetEvent(restoreEvent_);
-        if (sameView(view_, owner_)) setVisible(view_, true);
+        if (ownerProcess_ && WaitForSingleObject(ownerProcess_.get(), 0) == WAIT_TIMEOUT &&
+            sameView(view_, owner_, testFixture_)) setVisible(view_, true);
         WaitForSingleObject(process_, 175);
         CloseHandle(restoreEvent_);
         CloseHandle(process_);
@@ -111,22 +119,29 @@ void NativeIconGuard::restore() {
     process_ = nullptr;
     view_ = nullptr;
     owner_ = 0;
+    ownerProcess_.reset();
 }
 
-int watchNativeIcons(std::wstring_view arguments) {
+int watchNativeIcons(std::wstring_view arguments, bool testFixture) {
     std::wistringstream input{std::wstring(arguments)};
-    UINT_PTR parent{}, restore{}, ready{}, window{};
-    DWORD owner{};
-    if (!(input >> parent >> restore >> ready >> window >> owner)) return 1;
+    UINT_PTR parent{}, restore{}, ready{}, window{}, ownerHandle{};
+    if (!(input >> parent >> restore >> ready >> window >> ownerHandle) ||
+        (input >> std::ws, !input.eof())) return 1;
     const Handle parentProcess(reinterpret_cast<HANDLE>(parent));
     const Handle restoreEvent(reinterpret_cast<HANDLE>(restore));
     const Handle readyEvent(reinterpret_cast<HANDLE>(ready));
+    const Handle ownerProcess(reinterpret_cast<HANDLE>(ownerHandle));
     const HWND view = reinterpret_cast<HWND>(window);
-    if (!GetProcessId(parentProcess.get()) || !sameView(view, owner) || !SetEvent(readyEvent.get())) return 1;
-    const std::array handles{parentProcess.get(), restoreEvent.get()};
+    const DWORD owner = GetProcessId(ownerProcess.get());
+    if (!GetProcessId(parentProcess.get()) || WaitForSingleObject(ownerProcess.get(), 0) != WAIT_TIMEOUT ||
+        !sameView(view, owner, testFixture) || !SetEvent(readyEvent.get())) return 1;
+    auto handles = std::vector{parentProcess.get(), restoreEvent.get()};
+    if (GetProcessId(parentProcess.get()) != owner) handles.push_back(ownerProcess.get());
     const DWORD completed = WaitForMultipleObjects(static_cast<DWORD>(handles.size()), handles.data(), FALSE, INFINITE);
+    if (completed == WAIT_OBJECT_0 + 2) return 0;
     if (completed != WAIT_OBJECT_0 && completed != WAIT_OBJECT_0 + 1) return 1;
-    return sameView(view, owner) && !setVisible(view, true) ? 1 : 0;
+    return WaitForSingleObject(ownerProcess.get(), 0) == WAIT_TIMEOUT &&
+        sameView(view, owner, testFixture) && !setVisible(view, true) ? 1 : 0;
 }
 
 } // namespace rug::win

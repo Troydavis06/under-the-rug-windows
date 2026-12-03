@@ -505,6 +505,7 @@ private:
                 continue;
             }
             const LONG width = crop.right - crop.left, height = crop.bottom - crop.top;
+            if (width <= 0 || height <= 0 || static_cast<std::size_t>(width) * height > maxLayerPixels) return false;
             surface.pixels.assign(static_cast<std::size_t>(width) * height, 0);
             for (const auto& tile : tiles) {
                 RECT area{};
