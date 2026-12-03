@@ -113,9 +113,12 @@ void snapshots() {
         ConfigurationStore(fixture.path, false).source() == ConfigSource::newer,
         "older application preserves upcoming schema");
     write(unrelated, torn);
+    const auto stage = uniqueTemporaryPath(fixture.path);
+    write(stage, torn);
     require(recovered.log("Test event") && recovered.exportDiagnostics(), "create bounded diagnostics");
     require(ConfigurationStore::removeSavedFiles(fixture.path) && std::filesystem::exists(unrelated) &&
-        !std::filesystem::exists(live) && !std::filesystem::exists(backup), "purge only app-owned files");
+        !std::filesystem::exists(live) && !std::filesystem::exists(backup) && !std::filesystem::exists(stage) &&
+        std::filesystem::exists(fixture.path / L"interrupted.tmp"), "purge only app-owned files");
     const auto outside = fixture.path / L"hardlink.dat";
     write(outside, torn);
     require(CreateHardLinkW(live.c_str(), outside.c_str(), nullptr) != 0, "create hardlink fixture");

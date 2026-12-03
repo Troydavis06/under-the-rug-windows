@@ -27,6 +27,7 @@ constexpr UINT_PTR animationTimer = 1;
 constexpr UINT_PTR shellTimer = 2;
 constexpr UINT_PTR smokeTimer = 3;
 constexpr UINT_PTR recoveryTimer = 4;
+constexpr UINT_PTR liveStartTimer = 5;
 constexpr UINT trayId = 1;
 
 enum Command : UINT {
@@ -140,10 +141,19 @@ public:
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
+        if (result < 0) recordUnexpectedFailure();
         return result == 0 ? static_cast<int>(message.wParam) : 1;
     }
 
 private:
+    void recordUnexpectedFailure() noexcept {
+        try {
+            if (!smoke_) store_.log("Unexpected Windows controller failure");
+        } catch (const std::exception&) {
+            OutputDebugStringW(L"Road Rug could not record a controller failure.\n");
+        }
+    }
+
     static LRESULT CALLBACK procedure(HWND hwnd, UINT id, WPARAM wparam, LPARAM lparam) {
         if (id == WM_NCCREATE) {
             const auto* create = reinterpret_cast<const CREATESTRUCTW*>(lparam);
@@ -155,6 +165,7 @@ private:
             try {
                 return app->message(hwnd, id, wparam, lparam);
             } catch (const std::exception&) {
+                app->recordUnexpectedFailure();
                 PostQuitMessage(1);
                 return 0;
             }
@@ -182,22 +193,40 @@ private:
         if (iconSmoke_) nativeLayoutBefore_ = scanDesktopIcons(desktopAnchor(), nullptr, true);
         refreshShell();
         if (!smoke_) return !showSettingsOnLaunch_ || PostMessageW(window_, showSettings, 0, 0);
+        if (liveShell_) return SetTimer(window_, liveStartTimer, 100, nullptr) != 0;
         if (scenes_.empty() || !ordered_) return false;
-        if (liveShell_) {
-            if (iconSmoke_) {
-                if (!customReady_ || !customLayer_->exerciseOverlap()) return false;
-                useCustomBumps();
-                const auto stack = std::ranges::find_if(icons_, [](const Icon& icon) { return icon.stack > 1; });
-                if (stack == icons_.end()) return false;
-                auto* scene = sceneAt(stack->center);
-                if (!scene || !scene->exerciseResize(stack->center)) return false;
-            } else if (!scenes_.front()->exerciseResize()) {
-                return false;
-            }
-            return SetTimer(window_, smokeTimer, 2230, nullptr) != 0;
-        }
         if (!scenes_.front()->exerciseResize()) return false;
         return SetTimer(window_, recoveryTimer, 150, nullptr) && SetTimer(window_, smokeTimer, 490, nullptr);
+    }
+
+    void startLiveSmoke() {
+        ordered_ = orderScenes();
+        const bool ready = !scenes_.empty() && ordered_ && (!iconSmoke_ || customReady_);
+        if (!ready && ++liveStartAttempts_ < 20) return;
+        KillTimer(window_, liveStartTimer);
+        if (!ready) {
+            std::fprintf(stderr, "Live shell startup: displays=%zu ordered=%d custom=%d\n",
+                scenes_.size(), ordered_, customReady_);
+            PostQuitMessage(1);
+            return;
+        }
+        Scene* scene = scenes_.front().get();
+        std::optional<POINT> above;
+        if (iconSmoke_) {
+            if (!customLayer_->exerciseOverlap()) {
+                std::fprintf(stderr, "Live shell startup: custom overlap failed\n");
+                PostQuitMessage(1);
+                return;
+            }
+            useCustomBumps();
+            const auto stack = std::ranges::find_if(icons_, [](const Icon& icon) { return icon.stack > 1; });
+            if (stack != icons_.end()) above = stack->center;
+            scene = above ? sceneAt(*above) : nullptr;
+        }
+        if (!scene || !scene->exerciseResize(above) || !SetTimer(window_, smokeTimer, 2230, nullptr)) {
+            std::fprintf(stderr, "Live shell startup: interactive resize or timer failed\n");
+            PostQuitMessage(1);
+        }
     }
 
     HWND fixtureWindow() const {
@@ -226,9 +255,11 @@ private:
                     static_cast<void*>(window), static_cast<void*>(GetWindow(window, GW_HWNDPREV)),
                     static_cast<void*>(GetWindow(window, GW_HWNDNEXT)));
             }
-            std::fprintf(stderr, "  anchor=%p predecessor=%p successor=%p\n",
-                static_cast<void*>(fixture_), static_cast<void*>(GetWindow(fixture_, GW_HWNDPREV)),
-                static_cast<void*>(GetWindow(fixture_, GW_HWNDNEXT)));
+            if (fixture_) {
+                std::fprintf(stderr, "  anchor=%p predecessor=%p successor=%p\n",
+                    static_cast<void*>(fixture_), static_cast<void*>(GetWindow(fixture_, GW_HWNDPREV)),
+                    static_cast<void*>(GetWindow(fixture_, GW_HWNDNEXT)));
+            }
         }
     }
 
@@ -261,6 +292,7 @@ private:
         case WM_TIMER:
             if (wparam == animationTimer) animate();
             if (wparam == shellTimer) refreshShell();
+            if (wparam == liveStartTimer && liveShell_) startLiveSmoke();
             if (wparam == recoveryTimer && smoke_) simulateShellRestart();
             if (wparam == smokeTimer) {
                 ordered_ = orderScenes();
@@ -276,10 +308,10 @@ private:
                     const auto restoredLayout = scanDesktopIcons(anchor_, nullptr, true);
                     const bool preserved = nativeLayoutBefore_ && restoredLayout &&
                         sameNativeLayout(nativeLayoutBefore_->icons, restoredLayout->icons);
-                    integrated = wasCovered && independent && preserved &&
-                        (!!IsWindowVisible(native) == nativeInitiallyVisible_);
+                    const bool restored = native && (!!IsWindowVisible(native) == nativeInitiallyVisible_);
+                    integrated = wasCovered && independent && preserved && restored;
                     std::fprintf(stderr, "Icon mode: covered=%d independent=%d restored=%d positions preserved=%d\n",
-                        wasCovered, independent, !!IsWindowVisible(native) == nativeInitiallyVisible_, preserved);
+                        wasCovered, independent, restored, preserved);
                 }
                 std::fprintf(stderr, "Application smoke: displays=%zu ordered=%d shell=%d frames=%u\n",
                     scenes_.size(), ordered_, integrated, animationFrames_);
@@ -344,7 +376,8 @@ private:
             icons_.clear();
             for (auto& scene : scenes_) scene->setIcons({});
             scanTick_ = 0;
-            nativeInitiallyVisible_ = IsWindowVisible(nativeIconWindow(current)) != 0;
+            const auto native = nativeIconWindow(current);
+            nativeInitiallyVisible_ = native && IsWindowVisible(native);
         }
         const bool rescan = scanTick_++ % 5 == 0;
         if (settings_.customIcons && current) {
@@ -731,7 +764,7 @@ private:
         scanReceived_{}, customReady_{}, nativeInitiallyVisible_{}, resizeMode_{}, storageWarning_{},
         showSettingsOnLaunch_{};
     UINT taskbarCreated_{}, scanTick_{};
-    unsigned animationFrames_{};
+    unsigned animationFrames_{}, liveStartAttempts_{};
     ConfigurationStore store_;
     Settings settings_;
     Preferences* dialog_{};

@@ -188,7 +188,7 @@ IconScanner::IconScanner() : state_(std::make_shared<State>()),
     worker_([state = state_](std::stop_token stop) {
         const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         if (FAILED(initialized)) return;
-        CoEnableCallCancellation(nullptr);
+        const bool cancellable = SUCCEEDED(CoEnableCallCancellation(nullptr));
         while (!stop.stop_requested()) {
             std::unique_lock lock(state->mutex);
             if (!state->work.wait(lock, stop, [&] { return state->requested != nullptr; })) break;
@@ -204,7 +204,9 @@ IconScanner::IconScanner() : state_(std::make_shared<State>()),
                 OutputDebugStringW(L"Under the Rug: desktop icon scan ran out of memory.\n");
             }
         }
-        CoDisableCallCancellation(nullptr);
+        if (cancellable && FAILED(CoDisableCallCancellation(nullptr))) {
+            OutputDebugStringW(L"Road Rug: unable to disable Shell call cancellation.\n");
+        }
         CoUninitialize();
     }) {}
 
@@ -214,7 +216,9 @@ IconScanner::~IconScanner() {
     // up shutdown. The worker's shared state is independent of the window.
     const HANDLE thread = worker_.native_handle();
     if (WaitForSingleObject(thread, 50) == WAIT_TIMEOUT) {
-        CoCancelCall(GetThreadId(thread), 0);
+        if (FAILED(CoCancelCall(GetThreadId(thread), 0))) {
+            OutputDebugStringW(L"Road Rug: Explorer scan cancellation was unavailable.\n");
+        }
         if (WaitForSingleObject(thread, 100) != WAIT_OBJECT_0) worker_.detach();
     }
 }

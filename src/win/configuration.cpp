@@ -1,6 +1,7 @@
 #include "win/configuration.hpp"
 #include "win/local_files.hpp"
 
+#include <objbase.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -188,6 +189,25 @@ bool removeOrdinaryFile(const std::filesystem::path& path) {
     FILE_DISPOSITION_INFO remove{TRUE};
     return ordinaryFile(file.get()) &&
         SetFileInformationByHandle(file.get(), FileDispositionInfo, &remove, sizeof(remove)) != 0;
+}
+
+bool removeStagedFiles(const std::filesystem::path& folder) {
+    WIN32_FIND_DATAW entry{};
+    const auto pattern = folder / L"RoadRug-*.tmp";
+    const HANDLE search = FindFirstFileW(pattern.c_str(), &entry);
+    if (search == INVALID_HANDLE_VALUE) return GetLastError() == ERROR_FILE_NOT_FOUND;
+    const std::unique_ptr<void, decltype(&FindClose)> owned(search, FindClose);
+    bool removed = true;
+    do {
+        const std::wstring_view name(entry.cFileName);
+        if (!name.starts_with(L"RoadRug-") || !name.ends_with(L".tmp") || name.size() != 50 || name[8] != L'{') {
+            continue;
+        }
+        GUID id{};
+        const std::wstring guid(name.substr(8, 38));
+        if (SUCCEEDED(CLSIDFromString(guid.c_str(), &id)) && !removeOrdinaryFile(folder / name)) removed = false;
+    } while (FindNextFileW(search, &entry));
+    return GetLastError() == ERROR_NO_MORE_FILES && removed;
 }
 
 } // namespace
@@ -425,7 +445,7 @@ bool ConfigurationStore::removeSavedFiles(const std::filesystem::path& folder) {
         (GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND);
     const auto lock = writeLock(folder, GENERIC_READ | GENERIC_WRITE | DELETE);
     if (!lock) return false;
-    bool removed = true;
+    bool removed = removeStagedFiles(folder);
     for (const auto name : {primary, backup, logName, reportName}) {
         if (!removeOrdinaryFile(folder / name)) removed = false;
     }

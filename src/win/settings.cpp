@@ -68,9 +68,9 @@ std::optional<Vec2> loadRugDimensions(std::wstring_view display) {
     return dimensions;
 }
 
-bool removeLegacySettings() {
+bool removeLegacySettings(LPCWSTR section) {
     HKEY handle{};
-    const auto open = RegOpenKeyExW(HKEY_CURRENT_USER, key, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &handle);
+    const auto open = RegOpenKeyExW(HKEY_CURRENT_USER, section, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &handle);
     if (open == ERROR_FILE_NOT_FOUND) return true;
     if (open != ERROR_SUCCESS) return false;
     const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> owned(handle, RegCloseKey);
