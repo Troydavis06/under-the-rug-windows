@@ -8,7 +8,7 @@ enum class Material { garnet, indigo, oat };
 
 class FabricTexture {
 public:
-    explicit FabricTexture(Material material);
+    explicit FabricTexture(Material material, float patternScale = 1.0f);
     std::uint32_t sample(Vec2 uv) const;
 
 private:
@@ -17,6 +17,6 @@ private:
     std::vector<std::uint32_t> texels_;
 };
 
-const FabricTexture& texture(Material material);
+const FabricTexture& texture(Material material, int patternScale = 1);
 
 } // namespace rug

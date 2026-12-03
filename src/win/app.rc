@@ -27,6 +27,45 @@ BEGIN
     PUSHBUTTON "Cancel", IDCANCEL, 141, 63, 52, 15
 END
 
+203 DIALOGEX 0, 0, 340, 237
+STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Road Rug Settings"
+FONT 9, "Segoe UI"
+BEGIN
+    GROUPBOX "General", -1, 8, 6, 324, 45
+    AUTOCHECKBOX "Launch Road Rug at Windows startup", 1301, 17, 19, 148, 10, WS_TABSTOP
+    AUTOCHECKBOX "Open quietly", 1302, 177, 19, 143, 10, WS_TABSTOP
+    LTEXT "", 1303, 17, 33, 304, 15
+    GROUPBOX "Rug", -1, 8, 54, 324, 83
+    AUTOCHECKBOX "Restore last position and rotation", 1304, 17, 67, 148, 10, WS_TABSTOP
+    AUTOCHECKBOX "Restore last dimensions", 1305, 177, 67, 143, 10, WS_TABSTOP
+    AUTOCHECKBOX "Show resize handles", 1306, 17, 80, 148, 10, WS_TABSTOP
+    AUTOCHECKBOX "Lock aspect ratio", 1307, 177, 80, 143, 10, WS_TABSTOP
+    LTEXT "Fabric", -1, 17, 94, 80, 9
+    COMBOBOX 1308, 17, 105, 105, 63, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT "Pattern scale", -1, 129, 94, 72, 9
+    COMBOBOX 1309, 129, 105, 66, 63, CBS_DROPDOWNLIST | WS_TABSTOP
+    LTEXT "Default size", -1, 203, 94, 64, 9
+    COMBOBOX 1310, 203, 105, 59, 63, CBS_DROPDOWNLIST | WS_TABSTOP
+    AUTOCHECKBOX "Shadows", 1311, 268, 106, 57, 10, WS_TABSTOP
+    AUTOCHECKBOX "Icon bumps", 1312, 17, 121, 61, 10, WS_TABSTOP
+    PUSHBUTTON "Reset position on Save", 1316, 113, 121, 101, 12
+    PUSHBUTTON "Reset size on Save", 1317, 221, 121, 101, 12
+    GROUPBOX "Desktop", -1, 8, 140, 324, 40
+    AUTOCHECKBOX "Allow overlapping desktop icons", 1313, 17, 151, 155, 11, WS_TABSTOP
+    AUTOCHECKBOX "Remember custom icon positions", 1314, 177, 151, 144, 11, WS_TABSTOP
+    AUTOCHECKBOX "Show a rug on all displays", 1315, 17, 164, 155, 11, WS_TABSTOP
+    PUSHBUTTON "Restore Explorer icons on Save", 1323, 177, 164, 145, 12
+    GROUPBOX "Maintenance", -1, 8, 183, 324, 29
+    PUSHBUTTON "Configuration folder", 1318, 17, 194, 82, 13
+    PUSHBUTTON "View log", 1319, 105, 194, 53, 13
+    PUSHBUTTON "Export diagnostics", 1320, 165, 194, 80, 13
+    PUSHBUTTON "Reset settings...", 1321, 251, 194, 71, 13
+    LTEXT "", 1322, 8, 217, 194, 17
+    DEFPUSHBUTTON "Save", IDOK, 220, 217, 52, 15
+    PUSHBUTTON "Cancel", IDCANCEL, 280, 217, 52, 15
+END
+
 VS_VERSION_INFO VERSIONINFO
  FILEVERSION 1,1,0,0
  PRODUCTVERSION 1,1,0,0

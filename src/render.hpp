@@ -37,17 +37,17 @@ class Renderer {
 public:
     void draw(const Cloth& cloth, PixelRect clip, float scale,
         Material material = Material::garnet, bool shadows = true,
-        RenderQuality quality = RenderQuality::full) {
-        draw(cloth.mesh(), clip, scale, material, shadows, quality);
+        RenderQuality quality = RenderQuality::full, int patternScale = 1) {
+        draw(cloth.mesh(), clip, scale, material, shadows, quality, patternScale);
     }
     void draw(MeshView mesh, PixelRect clip, float scale, Material material = Material::garnet,
-        bool shadows = true, RenderQuality quality = RenderQuality::full);
+        bool shadows = true, RenderQuality quality = RenderQuality::full, int patternScale = 1);
     const Image& fabric() const { return fabric_; }
     const Image& shadow() const { return shadow_; }
 
 private:
     void drawMesh(MeshView mesh, PixelRect clip, float scale, Material material,
-        bool shadows, Image& fabric, Image& shadow);
+        bool shadows, int patternScale, Image& fabric, Image& shadow);
     void drawShadow(MeshView mesh, PixelRect clip, float scale, Image& shadow);
     void expand(const Image& source, Image& output, PixelRect clip, int factor);
 

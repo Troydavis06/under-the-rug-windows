@@ -9,6 +9,8 @@
 * Configuration now migrates legacy HKCU values into a bounded, checksummed snapshot under Local AppData. Completed interactions checkpoint geometry after settling, and the application flushes pending changes during orderly shutdown. A validated previous snapshot survives corrupt or interrupted saves.
 * All 16 MSVC Release checks passed. The new configuration tests exercise Unicode Shell identifiers, exact overlapping coordinates, truncated and corrupted payloads, an interrupted stage, denied sharing, future schemas, hard links, and selective settings removal.
 * The next phase will bind rug and icon positions to monitor device interfaces, test layout fallback, and expose restore preferences in Settings.
+* Rug placements use the active monitor's device-interface identifier and normalized work-area position. If a display disappears, the primary display temporarily shows its last active rug; reconnecting preserves both saved layouts. Icon placement also retains its original monitor while temporarily clamped to a reachable spot.
+* Settings now exposes startup, quiet launch, placement restoration, dimensions, fabric and pattern scaling, Explorer icon restoration, and configuration maintenance. The Release suite again passed all 16 checks, including synthetic DPI, resolution, orientation, display renumbering, primary change, and disconnected-display recovery. Physical hot-plug is still pending verification.
 
 ## Road Rug improvements
 

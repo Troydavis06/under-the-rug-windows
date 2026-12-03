@@ -134,7 +134,7 @@ std::uint32_t weave(Rgb base, int x, int y) {
 
 } // namespace
 
-FabricTexture::FabricTexture(Material material) : texels_(width * height) {
+FabricTexture::FabricTexture(Material material, float patternScale) : texels_(width * height) {
     const auto pattern = material == Material::garnet ? garnet :
         (material == Material::indigo ? indigo : oat);
     for (int y = 0; y < height; ++y) {
@@ -152,7 +152,13 @@ FabricTexture::FabricTexture(Material material) : texels_(width * height) {
                     texels_[index] = weave(strand < 3 ? 0xb8a27c : 0xd8c4a0, x, y);
                 }
             } else {
-                texels_[index] = weave(pattern(uv, edge), x, y);
+                const auto coordinate = [&](float original) {
+                    const float scaled = (original - 0.5f) * patternScale + 0.5f;
+                    return 0.10f + 0.80f * repeat((scaled - 0.10f) / 0.80f);
+                };
+                const auto patternUV = patternScale != 1.0f && edge > 0.11f ?
+                    Vec2{coordinate(uv.x), coordinate(uv.y)} : uv;
+                texels_[index] = weave(pattern(patternUV, edge), x, y);
             }
         }
     }
@@ -164,20 +170,33 @@ std::uint32_t FabricTexture::sample(Vec2 uv) const {
     return texels_[static_cast<std::size_t>(y) * width + x];
 }
 
-const FabricTexture& texture(Material material) {
-    switch (material) {
-    case Material::indigo: {
-        static const FabricTexture indigoTexture(Material::indigo);
-        return indigoTexture;
+namespace {
+
+template <Material material>
+const FabricTexture& textureAt(int scale) {
+    switch (scale) {
+    case 0: {
+        static const FabricTexture fine(material, 1.5f);
+        return fine;
     }
-    case Material::oat: {
-        static const FabricTexture oatTexture(Material::oat);
-        return oatTexture;
+    case 2: {
+        static const FabricTexture broad(material, 0.72f);
+        return broad;
     }
     default: {
-        static const FabricTexture garnetTexture(Material::garnet);
-        return garnetTexture;
+        static const FabricTexture original(material);
+        return original;
     }
+    }
+}
+
+} // namespace
+
+const FabricTexture& texture(Material material, int patternScale) {
+    switch (material) {
+    case Material::indigo: return textureAt<Material::indigo>(patternScale);
+    case Material::oat: return textureAt<Material::oat>(patternScale);
+    default: return textureAt<Material::garnet>(patternScale);
     }
 }
 

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <array>
 
 using namespace rug::win;
 
@@ -125,10 +126,46 @@ void snapshots() {
         "decline multiply linked configuration files");
 }
 
+void displays() {
+    Fixture fixture;
+    ConfigurationStore store(fixture.path, false);
+    Monitor laptop{nullptr, {0, 0, 1920, 1040}, 120, true, L"DISPLAY1", L"monitor-laptop"};
+    Monitor external{nullptr, {-2560, -100, 0, 1280}, 96, false, L"DISPLAY2", L"monitor-external"};
+    store.setPose({L"DISPLAY1", rug::Vec2{0.26f, 0.54f}, {390, 280}, 0.3f});
+    store.setPose({L"monitor-external", rug::Vec2{0.55f, 0.4f}, {840, 440}, -0.6f});
+    auto connected = std::array{laptop, external};
+    const auto saved = store.restore(external, connected, false);
+    require(saved.pose && saved.pose->display == external.identity && !saved.fallback, "stable external placement");
+    require(store.restore(laptop, connected, true).pose->display == laptop.device, "legacy display fallback");
+    auto undocked = std::span(connected).first(1);
+    const auto temporary = store.restore(laptop, undocked, true);
+    require(temporary.fallback && temporary.pose == saved.pose, "missing display falls back to primary");
+    const auto original = store.state();
+    connected[1].dpi = 192;
+    connected[1].work = {1920, -1100, 3000, 820};
+    connected[1].device = L"DISPLAY5";
+    connected[1].primary = true;
+    connected[0].primary = false;
+    require(store.restore(connected[1], connected, true).pose == saved.pose &&
+        !store.restore(connected[0], connected, false).fallback && store.state() == original,
+        "DPI, orientation, display number and primary changes preserve saved identities");
+    const auto area = displayPoint(connected[1], {connected[1].work.right, connected[1].work.bottom});
+    const auto restored = restoreRugCenter(area, *saved.pose->center);
+    require(restored.x == 0.55f * area.x && restored.y == 0.4f * area.y,
+        "changed monitor uses relative work-area coordinates");
+    const auto reachable = restoreRugCenter({80, 70}, {1, 0});
+    require(reachable == rug::Vec2{56, 24}, "clamp an edge placement into a small work area");
+    const IconPose icon{L"Desktop.lnk", external.identity, {2500, 1400}};
+    require(matchesMonitor(connected[1], icon.display) &&
+        keepIconReachable(connected[1], icon.center) != icon.center &&
+        icon.display == external.identity, "icon fallback clamps display coordinates without editing saved data");
+}
+
 } // namespace
 
 int main() {
     codec();
     snapshots();
+    displays();
     return 0;
 }

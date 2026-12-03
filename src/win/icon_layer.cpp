@@ -215,7 +215,9 @@ public:
         const auto displayList = monitors();
         if (displayList.empty()) return false;
         const bool changed = !std::ranges::equal(surfaces_, displayList, [](const auto& a, const auto& b) {
-            return a->monitor.device == b.device && a->monitor.dpi == b.dpi && EqualRect(&a->monitor.work, &b.work);
+            return a->monitor.handle == b.handle && monitorKey(a->monitor) == monitorKey(b) &&
+                a->monitor.primary == b.primary && a->monitor.dpi == b.dpi &&
+                EqualRect(&a->monitor.work, &b.work);
         });
         if (changed) {
             std::vector<std::unique_ptr<Surface>> next;
@@ -235,14 +237,7 @@ public:
                 ? scanDesktopIcons(anchor, nullptr, true) : std::nullopt;
             if (!scan(nativePositions ? std::span{nativePositions->icons} : std::span<const Icon>{})) return false;
         }
-        if (rescan || changed) {
-            for (auto& pose : layout_) {
-                const auto& display = displayFor(pose.display);
-                pose.display = display.device;
-                pose.center = keepIconReachable(display, pose.center);
-            }
-            if (!paint()) return false;
-        }
+        if ((rescan || changed) && !paint()) return false;
         return guard_.cover(native);
     }
 
@@ -268,7 +263,7 @@ public:
         for (const auto& pose : layout_) {
             if (!entry(pose.identity)) continue;
             const auto& display = displayFor(pose.display);
-            const auto center = screenPoint(display, pose.center);
+            const auto center = iconPoint(pose);
             const auto [where, added] = stacks.try_emplace({center.x, center.y}, result.size());
             if (added) result.push_back({center, MulDiv(38, static_cast<int>(display.dpi), 96), {}});
             else ++result[where->second].stack;
@@ -280,15 +275,14 @@ public:
         if (layout_.size() < 2) return false;
         const auto underneath = layout_[layout_.size() - 2];
         const auto dragged = layout_.back();
-        const auto& monitor = displayFor(underneath.display);
-        const auto point = screenPoint(monitor, underneath.center);
-        const auto start = screenPoint(displayFor(dragged.display), dragged.center);
+        const auto point = iconPoint(underneath);
+        const auto start = iconPoint(dragged);
         select(dragged.identity, 0);
         beginDrag(dragged.identity, start, nullptr);
         move(point);
         finishDrag(true);
         const auto& top = layout_.back();
-        const auto actual = screenPoint(displayFor(top.display), top.center);
+        const auto actual = iconPoint(top);
         if (top.identity != dragged.identity || !samePoint(actual, point) || !paint()) return false;
         bool hitTop = false;
         for (LONG y = -9; y <= 9 && !hitTop; y += 3) {
@@ -400,10 +394,15 @@ private:
     }
 
     const Monitor& displayFor(std::wstring_view name) const {
-        const auto found = std::ranges::find_if(surfaces_, [&](const auto& s) { return s->monitor.device == name; });
+        const auto found = std::ranges::find_if(surfaces_, [&](const auto& s) { return matchesMonitor(s->monitor, name); });
         if (found != surfaces_.end()) return (*found)->monitor;
         const auto primary = std::ranges::find_if(surfaces_, [](const auto& s) { return s->monitor.primary; });
         return (primary == surfaces_.end() ? surfaces_.front() : *primary)->monitor;
+    }
+
+    POINT iconPoint(const IconPose& pose) const {
+        const auto& display = displayFor(pose.display);
+        return screenPoint(display, keepIconReachable(display, pose.center));
     }
 
     const Monitor& displayAt(POINT point) const {
@@ -454,10 +453,13 @@ private:
             const Vec2 position = original != native.end() ? displayPoint(monitor, original->center) :
                 Vec2{56 + static_cast<float>((slot / rows) % cols) * 102,
                     25 + static_cast<float>(slot % rows) * 86};
-            layout_.push_back({std::move(identity), monitor.device, position});
+            layout_.push_back({std::move(identity), std::wstring(monitorKey(monitor)), position});
         }
-        std::erase_if(layout_, [&](const IconPose& p) { return !next.contains(p.identity); });
+        if (layout_.size() > 4096) {
+            std::erase_if(layout_, [&](const IconPose& p) { return !next.contains(p.identity); });
+        }
         std::erase_if(selected_, [&](const std::wstring& p) { return !next.contains(p); });
+        if (!next.contains(focus_)) focus_.clear();
         entries_ = std::move(next);
         return true;
     }
@@ -465,11 +467,11 @@ private:
     std::optional<std::wstring> itemAt(POINT screen) {
         const auto& display = displayAt(screen);
         for (auto it = layout_.rbegin(); it != layout_.rend(); ++it) {
-            if (it->display != display.device) continue;
+            if (displayFor(it->display).handle != display.handle) continue;
             auto* item = entry(it->identity);
             if (!item) continue;
             const auto& sprite = item->sprite(display.dpi);
-            const auto center = screenPoint(display, it->center);
+            const auto center = iconPoint(*it);
             const LONG x = screen.x - center.x + sprite.centerX;
             const LONG y = screen.y - center.y + sprite.centerY;
             if (x < 0 || y < 0 || x >= sprite.width || y >= sprite.height || sprite.pixels.empty()) continue;
@@ -487,12 +489,12 @@ private:
             std::vector<Tile> tiles;
             RECT crop{};
             for (const auto& pose : layout_) {
-                if (pose.display != display.device) continue;
+                if (displayFor(pose.display).handle != display.handle) continue;
                 auto* item = entry(pose.identity);
                 if (!item) continue;
                 const auto& sprite = item->sprite(display.dpi);
                 if (sprite.pixels.empty()) return false;
-                const auto center = screenPoint(display, pose.center);
+                const auto center = iconPoint(pose);
                 const LONG left = center.x - sprite.centerX, top = center.y - sprite.centerY;
                 const RECT bounds{left, top, left + sprite.width, top + sprite.height};
                 RECT visible{};
@@ -564,7 +566,7 @@ private:
         drag_.clear();
         for (const auto& pose : layout_) {
             if (isSelected(pose.identity)) {
-                drag_.push_back({pose.identity, screenPoint(displayFor(pose.display), pose.center)});
+                drag_.push_back({pose.identity, iconPoint(pose)});
             }
         }
         if (capture) SetCapture(capture);
@@ -580,7 +582,7 @@ private:
             if (pose == layout_.end()) continue;
             const POINT target{moved.at.x + dx, moved.at.y + dy};
             const auto& display = displayAt(target);
-            pose->display = display.device;
+            pose->display = monitorKey(display);
             pose->center = keepIconReachable(display, displayPoint(display, target));
         }
         paint();
@@ -686,7 +688,7 @@ private:
         if (at.x == -1 && at.y == -1) {
             const auto pose = std::ranges::find(layout_, focus_, &IconPose::identity);
             if (pose == layout_.end()) return;
-            at = screenPoint(displayFor(pose->display), pose->center);
+            at = iconPoint(*pose);
         } else if (const auto target = itemAt(at)) {
             select(*target, 0);
             changed(false);
@@ -720,7 +722,7 @@ private:
     }
 
     void keyboard(HWND hwnd, WPARAM key) {
-        if (layout_.empty()) return;
+        if (entries_.empty()) return;
         if (key == VK_RETURN) {
             if (!focus_.empty()) open(hwnd, focus_);
         } else if (key == VK_ESCAPE) {
@@ -737,24 +739,29 @@ private:
             }
         } else if (key == 'A' && (GetKeyState(VK_CONTROL) & 0x8000)) {
             selected_.clear();
-            for (const auto& pose : layout_) selected_.push_back(pose.identity);
+            for (const auto& pose : layout_) if (entry(pose.identity)) selected_.push_back(pose.identity);
             changed(false);
         } else if (key == 'C' && (GetKeyState(VK_CONTROL) & 0x8000)) {
             const auto data = objectFor<IDataObject>(hwnd, selected_);
             if (data) OleSetClipboard(data.Get());
         } else if (key == VK_TAB || (key >= VK_LEFT && key <= VK_DOWN)) {
             const auto current = std::ranges::find(layout_, focus_, &IconPose::identity);
-            auto chosen = layout_.begin();
+            auto chosen = std::ranges::find_if(layout_, [&](const auto& pose) { return entry(pose.identity) != nullptr; });
+            if (chosen == layout_.end()) return;
             if (current != layout_.end() && key == VK_TAB) {
                 const bool left = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
-                chosen = left ? (current == layout_.begin() ? layout_.end() - 1 : current - 1)
-                    : (current + 1 == layout_.end() ? layout_.begin() : current + 1);
+                chosen = current;
+                do {
+                    chosen = left ? (chosen == layout_.begin() ? layout_.end() - 1 : chosen - 1)
+                        : (chosen + 1 == layout_.end() ? layout_.begin() : chosen + 1);
+                } while (!entry(chosen->identity));
             } else if (current != layout_.end()) {
                 chosen = current;
-                const auto center = screenPoint(displayFor(current->display), current->center);
+                const auto center = iconPoint(*current);
                 float nearest = std::numeric_limits<float>::infinity();
                 for (auto it = layout_.begin(); it != layout_.end(); ++it) {
-                    const auto other = screenPoint(displayFor(it->display), it->center);
+                    if (!entry(it->identity)) continue;
+                    const auto other = iconPoint(*it);
                     const float x = static_cast<float>(other.x - center.x), y = static_cast<float>(other.y - center.y);
                     const bool horizontal = key == VK_LEFT || key == VK_RIGHT;
                     const float ahead = (horizontal ? x : y) * (key == VK_LEFT || key == VK_UP ? -1 : 1);

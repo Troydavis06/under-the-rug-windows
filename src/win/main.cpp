@@ -2,6 +2,7 @@
 #include "win/icon_guard.hpp"
 #include "win/icon_layer.hpp"
 #include "win/instance.hpp"
+#include "win/preferences.hpp"
 #include "win/startup.hpp"
 
 #include <ole2.h>
@@ -21,6 +22,7 @@ using Clock = std::chrono::steady_clock;
 
 constexpr UINT trayMessage = WM_APP + 1;
 constexpr UINT showRug = WM_APP + 4;
+constexpr UINT showSettings = WM_APP + 8;
 constexpr UINT_PTR animationTimer = 1;
 constexpr UINT_PTR shellTimer = 2;
 constexpr UINT_PTR smokeTimer = 3;
@@ -30,7 +32,7 @@ constexpr UINT trayId = 1;
 enum Command : UINT {
     toggleRug = 100, resetRug, smallSize, mediumSize, largeSize, garnet, indigo, oat,
     toggleShadows, toggleIcons, toggleDisplays, customIcons, resizeMode, lockAspect, shrinkRug, growRug,
-    fitRug, exactRug, defaultRugSize, toggleStartup, quit
+    fitRug, exactRug, defaultRugSize, toggleStartup, openSettings, quit
 };
 
 struct DimensionsDialog {
@@ -78,7 +80,8 @@ INT_PTR CALLBACK dimensionsDialogProc(HWND hwnd, UINT id, WPARAM wparam, LPARAM 
 }
 
 bool sameDisplay(const Monitor& a, const Monitor& b) {
-    return a.handle == b.handle && a.dpi == b.dpi && a.primary == b.primary && EqualRect(&a.work, &b.work);
+    return a.handle == b.handle && a.dpi == b.dpi && a.primary == b.primary &&
+        monitorKey(a) == monitorKey(b) && EqualRect(&a.work, &b.work);
 }
 
 bool sameNativeLayout(std::vector<Icon> first, std::vector<Icon> second) {
@@ -93,10 +96,11 @@ bool sameNativeLayout(std::vector<Icon> first, std::vector<Icon> second) {
 
 class Application {
 public:
-    Application(HINSTANCE instance, bool smoke, bool liveShell, bool iconSmoke)
+    Application(HINSTANCE instance, bool smoke, bool liveShell, bool iconSmoke, bool automatic, bool settingsRequested)
         : instance_(instance), smoke_(smoke), liveShell_(liveShell),
           iconSmoke_(iconSmoke), store_(!smoke), settings_(store_.state().settings) {
         resizeMode_ = settings_.resizeHandles;
+        showSettingsOnLaunch_ = !smoke_ && !automatic && (settingsRequested || !settings_.launchQuiet);
         if (iconSmoke_) settings_.customIcons = true;
         if (!smoke_) {
             store_.log("Application started");
@@ -177,7 +181,7 @@ private:
         }
         if (iconSmoke_) nativeLayoutBefore_ = scanDesktopIcons(desktopAnchor(), nullptr, true);
         refreshShell();
-        if (!smoke_) return true;
+        if (!smoke_) return !showSettingsOnLaunch_ || PostMessageW(window_, showSettings, 0, 0);
         if (scenes_.empty() || !ordered_) return false;
         if (liveShell_) {
             if (iconSmoke_) {
@@ -243,7 +247,8 @@ private:
             const auto action = decodeInstanceAction(data->dwData,
                 {static_cast<const std::byte*>(data->lpData), data->cbData});
             if (!action) return 0;
-            return PostMessageW(hwnd, *action == InstanceAction::quit ? WM_CLOSE : showRug, 0, 0);
+            return PostMessageW(hwnd, *action == InstanceAction::quit ? WM_CLOSE :
+                (*action == InstanceAction::settings ? showSettings : showRug), 0, 0);
         }
         case WM_NCDESTROY:
             RemovePropW(hwnd, protocolProperty);
@@ -308,6 +313,9 @@ private:
         case showRug:
             if (!settings_.visible) change(toggleRug);
             return 0;
+        case showSettings:
+            preferences();
+            return 0;
         case WM_ENDSESSION:
             if (wparam) {
                 saveSession();
@@ -316,6 +324,7 @@ private:
             return 0;
         case WM_CLOSE:
             EndMenu();
+            if (dialog_ && dialog_->window) EndDialog(dialog_->window, IDCANCEL);
             PostQuitMessage(0);
             return 0;
         default:
@@ -401,37 +410,43 @@ private:
     }
 
     void refreshDisplays() {
-        auto displays = monitors();
+        const auto connected = monitors();
+        auto displays = connected;
         if (!settings_.allDisplays) {
             std::erase_if(displays, [](const Monitor& m) { return !m.primary; });
+            if (displays.empty() && !connected.empty()) displays.push_back(connected.front());
         }
+        const bool hasPrimary = std::ranges::any_of(displays, &Monitor::primary);
+        const auto restore = [&](const Monitor& monitor) {
+            return store_.restore(monitor, connected, monitor.primary ||
+                (!hasPrimary && !displays.empty() && &monitor == &displays.front()));
+        };
+        const auto current = [&](const auto& scene, const Monitor& monitor) {
+            if (!scene || !sameDisplay(scene->monitor(), monitor)) return false;
+            const auto saved = restore(monitor);
+            return scene->fallbackDisplay() == (saved.fallback ? std::wstring_view(saved.pose->display) : L"");
+        };
         const bool same = scenes_.size() == displays.size() &&
-            std::ranges::equal(scenes_, displays, [](const auto& s, const Monitor& m) {
-                return sameDisplay(s->monitor(), m);
-            });
+            std::ranges::equal(scenes_, displays, current);
         if (same) return;
         if (!smoke_) store_.log("Display configuration changed");
+        for (auto& scene : scenes_) scene->checkpoint();
         std::vector<std::unique_ptr<Scene>> updated;
-        for (auto display : displays) {
+        for (const auto& display : displays) {
             const auto existing = std::ranges::find_if(scenes_, [&](const auto& scene) {
-                return scene && sameDisplay(scene->monitor(), display);
+                return current(scene, display);
             });
             if (existing != scenes_.end()) {
                 updated.push_back(std::move(*existing));
             } else {
-                const auto previous = std::ranges::find_if(scenes_, [&](const auto& item) {
-                    return item && item->monitor().device == display.device;
-                });
-                if (previous != scenes_.end()) (*previous)->checkpoint();
                 auto scene = std::make_unique<Scene>(display, settings_, window_, smoke_ ? nullptr : &store_,
-                    store_.pose(display.device));
+                    restore(display));
                 if (!scene->start(instance_)) continue;
                 scene->setIcons(icons_);
                 scene->setResizeMode(resizeMode_, settings_.lockAspect);
                 updated.push_back(std::move(scene));
             }
         }
-        for (auto& scene : scenes_) if (scene) scene->checkpoint();
         scenes_ = std::move(updated);
     }
 
@@ -503,7 +518,7 @@ private:
         data.hIcon = static_cast<HICON>(LoadImageW(instance_, MAKEINTRESOURCEW(101), IMAGE_ICON,
             GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_SHARED));
         if (!data.hIcon) data.hIcon = LoadIconW(nullptr, IDI_APPLICATION);
-        lstrcpyW(data.szTip, L"Under the Rug");
+        lstrcpyW(data.szTip, L"Road Rug");
         data.uVersion = NOTIFYICON_VERSION_4;
         return Shell_NotifyIconW(operation, &data) != FALSE;
     }
@@ -546,7 +561,8 @@ private:
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(popup, MF_STRING | (StartupRegistration().status() == StartupStatus::enabled ? MF_CHECKED : 0),
             toggleStartup, L"Launch Road Rug at Windows startup");
-        AppendMenuW(popup, MF_STRING, quit, L"&Quit Under the Rug");
+        AppendMenuW(popup, MF_STRING, openSettings, L"&Settings...");
+        AppendMenuW(popup, MF_STRING, quit, L"&Quit Road Rug");
         SetForegroundWindow(window_);
         const auto command = static_cast<UINT>(TrackPopupMenuEx(popup,
             TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, at.x, at.y, window_, nullptr));
@@ -565,18 +581,72 @@ private:
         return (found == scenes_.end() ? scenes_.front() : *found).get();
     }
 
-    void change(UINT command, POINT at = {}) {
-        switch (command) {
-        case toggleStartup: {
-            const StartupRegistration startup;
-            const bool enable = startup.status() != StartupStatus::enabled;
-            if (!startup.setEnabled(enable)) {
-                store_.log("Startup shortcut update failed");
-                MessageBoxW(window_, startupStatusText(startup.status()), L"Could not change Road Rug startup",
-                    MB_OK | MB_ICONWARNING);
-            } else store_.log(enable ? "Startup shortcut enabled" : "Startup shortcut disabled");
+    void setStartup(bool enable) {
+        const StartupRegistration startup;
+        if (!startup.setEnabled(enable)) {
+            store_.log("Startup shortcut update failed");
+            MessageBoxW(window_, startupStatusText(startup.status()), L"Could not change Road Rug startup",
+                MB_OK | MB_ICONWARNING);
+        } else {
+            store_.log(enable ? "Startup shortcut enabled" : "Startup shortcut disabled");
+        }
+    }
+
+    void preferences() {
+        if (dialog_) {
+            if (dialog_->window) SetForegroundWindow(dialog_->window);
             return;
         }
+        Preferences data{settings_, StartupRegistration().status(), store_};
+        dialog_ = &data;
+        const bool applied = editPreferences(instance_, window_, data);
+        dialog_ = nullptr;
+        if (!applied) return;
+        if (data.resetAll) {
+            if (customLayer_) customLayer_->suspend();
+            customLayer_.reset();
+            customReady_ = false;
+            scenes_.clear();
+            icons_.clear();
+            store_.reset();
+            settings_ = store_.state().settings;
+            resizeMode_ = settings_.resizeHandles;
+            scanTick_ = 0;
+            refreshShell();
+            flushConfiguration(true);
+            return;
+        }
+        if (data.registerStartup != (data.startup == StartupStatus::enabled)) setStartup(data.registerStartup);
+        if (data.settings.persistIcons != settings_.persistIcons && customLayer_ && !customLayer_->busy()) {
+            customLayer_.reset();
+            customReady_ = false;
+        }
+        if (data.settings.customIcons != settings_.customIcons || data.settings.icons != settings_.icons) {
+            scanTick_ = 0;
+            icons_.clear();
+            for (auto& scene : scenes_) scene->setIcons({});
+        }
+        settings_ = data.settings;
+        resizeMode_ = settings_.resizeHandles;
+        if (resizeMode_) settings_.visible = true;
+        store_.setSettings(settings_);
+        refreshShell();
+        for (auto& scene : scenes_) {
+            if (data.resetDimensions) scene->setPreset(settings_.size);
+            if (data.resetPosition) scene->reset();
+            scene->setStyle(settings_);
+            scene->setResizeMode(resizeMode_, settings_.lockAspect);
+        }
+        ordered_ = orderScenes();
+        if (!updateTimer()) PostQuitMessage(1);
+    }
+
+    void change(UINT command, POINT at = {}) {
+        switch (command) {
+        case toggleStartup:
+            setStartup(StartupRegistration().status() != StartupStatus::enabled);
+            return;
+        case openSettings: preferences(); return;
         case quit: PostQuitMessage(0); return;
         case resetRug:
             for (auto& scene : scenes_) scene->reset();
@@ -610,7 +680,7 @@ private:
                         if (current != scenes_.end()) (*current)->setDimensions(input.result);
                     }
                 } else if (command == fitRug) scene->fit();
-                else if (command == defaultRugSize) scene->setPreset(1);
+                else if (command == defaultRugSize) scene->setPreset(settings_.size);
                 else scene->adjustSize(command == growRug ? 1.15f : 1.0f / 1.15f);
             }
             break;
@@ -658,11 +728,13 @@ private:
     HINSTANCE instance_;
     HWND window_{}, fixture_{}, anchor_{};
     bool smoke_, liveShell_, iconSmoke_, trayAdded_{}, trayVersion4_{}, ordered_{}, animating_{}, recovered_{},
-        scanReceived_{}, customReady_{}, nativeInitiallyVisible_{}, resizeMode_{}, storageWarning_{};
+        scanReceived_{}, customReady_{}, nativeInitiallyVisible_{}, resizeMode_{}, storageWarning_{},
+        showSettingsOnLaunch_{};
     UINT taskbarCreated_{}, scanTick_{};
     unsigned animationFrames_{};
     ConfigurationStore store_;
     Settings settings_;
+    Preferences* dialog_{};
     IconScanner scanner_;
     std::unique_ptr<IconLayer> customLayer_;
     std::vector<Icon> icons_;
@@ -702,19 +774,20 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) try {
         return StartupRegistration().setEnabled(enable, !enable) ? 0 : 1;
     }
     const bool automatic = command == L"--startup";
-    if (!command.empty() && !automatic && !smoke) return 2;
+    const bool settings = command == L"--settings";
+    if (!command.empty() && !automatic && !smoke && !settings) return 2;
     const InstanceLock lock{smoke ? nullptr : CreateMutexW(nullptr, FALSE, instanceMutex)};
     if (!smoke && lock.handle && GetLastError() == ERROR_ALREADY_EXISTS) {
         if (automatic) return 0;
         for (int attempt = 0; attempt < 12; ++attempt) {
-            const auto result = requestExisting(InstanceAction::show);
+            const auto result = requestExisting(settings ? InstanceAction::settings : InstanceAction::show);
             if (result != InstanceResult::missing) return result == InstanceResult::accepted ? 0 : 1;
             Sleep(50);
         }
         return 1;
     }
     if (!smoke && !lock.handle) return 1;
-    return Application(instance, smoke, liveShell, iconSmoke).run();
+    return Application(instance, smoke, liveShell, iconSmoke, automatic, settings).run();
 } catch (const std::exception&) {
     return 1;
 }

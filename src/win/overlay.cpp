@@ -11,7 +11,17 @@ namespace {
 
 constexpr wchar_t overlayClass[] = L"UnderTheRug.Layer";
 
-BOOL CALLBACK collectMonitor(HMONITOR handle, HDC, LPRECT, LPARAM data) {
+std::wstring monitorIdentity(LPCWSTR gdi) {
+    for (DWORD index = 0; index < 32; ++index) {
+        DISPLAY_DEVICEW device{};
+        device.cb = sizeof(device);
+        if (!EnumDisplayDevicesW(gdi, index, &device, EDD_GET_DEVICE_INTERFACE_NAME)) break;
+        if ((device.StateFlags & DISPLAY_DEVICE_ACTIVE) && device.DeviceID[0]) return device.DeviceID;
+    }
+    return {};
+}
+
+BOOL CALLBACK collectMonitor(HMONITOR handle, HDC, LPRECT, LPARAM data) try {
     auto& output = *reinterpret_cast<std::vector<Monitor>*>(data);
     MONITORINFOEXW info{};
     info.cbSize = sizeof(info);
@@ -19,9 +29,12 @@ BOOL CALLBACK collectMonitor(HMONITOR handle, HDC, LPRECT, LPARAM data) {
         UINT x{}, y{};
         const UINT dpi = SUCCEEDED(GetDpiForMonitor(handle, MDT_EFFECTIVE_DPI, &x, &y)) && x
             ? x : 96;
-        output.push_back({handle, info.rcWork, dpi, (info.dwFlags & MONITORINFOF_PRIMARY) != 0, info.szDevice});
+        output.push_back({handle, info.rcWork, dpi, (info.dwFlags & MONITORINFOF_PRIMARY) != 0, info.szDevice,
+            monitorIdentity(info.szDevice)});
     }
     return TRUE;
+} catch (const std::exception&) {
+    return FALSE;
 }
 
 struct DesktopSearch {
@@ -64,8 +77,16 @@ bool orderedAbove(HWND anchor, std::span<const HWND> frontToBack) {
 
 std::vector<Monitor> monitors() {
     std::vector<Monitor> result;
-    EnumDisplayMonitors(nullptr, nullptr, collectMonitor, reinterpret_cast<LPARAM>(&result));
+    if (!EnumDisplayMonitors(nullptr, nullptr, collectMonitor, reinterpret_cast<LPARAM>(&result))) result.clear();
     return result;
+}
+
+std::wstring_view monitorKey(const Monitor& monitor) {
+    return monitor.identity.empty() ? monitor.device : monitor.identity;
+}
+
+bool matchesMonitor(const Monitor& monitor, std::wstring_view key) {
+    return !key.empty() && (key == monitorKey(monitor) || key == monitor.device);
 }
 
 HWND desktopAnchor() {

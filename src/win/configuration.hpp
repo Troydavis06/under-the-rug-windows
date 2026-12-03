@@ -31,6 +31,11 @@ std::optional<Configuration> decodeConfiguration(std::span<const std::uint32_t> 
 std::filesystem::path configurationFolder();
 Vec2 restoreRugCenter(Vec2 area, Vec2 fraction);
 
+struct RugRestoration {
+    const RugPose* pose{};
+    bool fallback{};
+};
+
 class ConfigurationStore {
 public:
     explicit ConfigurationStore(bool enabled);
@@ -40,6 +45,7 @@ public:
     bool pending() const { return dirty_; }
     const std::filesystem::path& folder() const { return folder_; }
     const RugPose* pose(std::wstring_view display) const;
+    RugRestoration restore(const Monitor& display, std::span<const Monitor> connected, bool fallbackHere) const;
     void setSettings(Settings settings);
     void setPose(RugPose pose);
     void setIcons(const IconLayout& icons);

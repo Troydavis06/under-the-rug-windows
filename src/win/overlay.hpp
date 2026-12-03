@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace rug::win {
@@ -16,9 +17,12 @@ struct Monitor {
     UINT dpi{96};
     bool primary{};
     std::wstring device{};
+    std::wstring identity{};
 };
 
 std::vector<Monitor> monitors();
+std::wstring_view monitorKey(const Monitor& monitor);
+bool matchesMonitor(const Monitor& monitor, std::wstring_view key);
 HWND desktopAnchor();
 bool orderedAbove(HWND anchor, std::span<const HWND> frontToBack);
 bool placeAbove(HWND anchor, std::span<const HWND> frontToBack);

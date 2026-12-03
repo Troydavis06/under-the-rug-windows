@@ -48,6 +48,22 @@ void checkMaterials() {
     renderer.draw(cloth, {400, 300, 500, 350}, 1, rug::Material::oat, false);
     require(renderer.fabric().pixels.size() == 50 * 100, "cropped surface size");
     require(renderer.shadow().pixels.empty(), "disable shadows did not clear the shadow layer");
+    const auto& regular = rug::texture(rug::Material::garnet);
+    const auto& fine = rug::texture(rug::Material::garnet, 0);
+    const auto& broad = rug::texture(rug::Material::garnet, 2);
+    int changed{};
+    for (int y = 0; y < 100; ++y) {
+        for (int x = 0; x < 100; ++x) {
+            const rug::Vec2 uv{static_cast<float>(x) / 100.0f, static_cast<float>(y) / 100.0f};
+            const auto original = regular.sample(uv);
+            const auto detailed = fine.sample(uv);
+            const auto coarse = broad.sample(uv);
+            require((original >> 24) == (detailed >> 24) && (original >> 24) == (coarse >> 24),
+                "pattern scale preserves the silhouette and click-through fringe");
+            if (detailed != coarse) ++changed;
+        }
+    }
+    require(changed > 500, "pattern scale changes the visible fabric");
 }
 
 void benchmark() {

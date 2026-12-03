@@ -139,16 +139,16 @@ std::optional<Hit> pick(MeshView mesh, Vec2 at, std::optional<Material> material
 }
 
 void Renderer::draw(MeshView mesh, PixelRect clip, float scale, Material material, bool shadows,
-    RenderQuality quality) {
+    RenderQuality quality, int patternScale) {
     const int factor = quality == RenderQuality::interactive
         ? std::max(1, static_cast<int>(std::round(scale))) : 1;
     if (factor == 1) {
-        drawMesh(mesh, clip, scale, material, shadows, fabric_, shadow_);
+        drawMesh(mesh, clip, scale, material, shadows, patternScale, fabric_, shadow_);
         return;
     }
     const PixelRect reduced{divideFloor(clip.left, factor), divideFloor(clip.top, factor),
         divideCeil(clip.right, factor), divideCeil(clip.bottom, factor)};
-    drawMesh(mesh, reduced, scale / static_cast<float>(factor), material, shadows,
+    drawMesh(mesh, reduced, scale / static_cast<float>(factor), material, shadows, patternScale,
         rasterFabric_, rasterShadow_);
     expand(rasterFabric_, fabric_, clip, factor);
     expand(rasterShadow_, shadow_, clip, factor);
@@ -181,7 +181,7 @@ void Renderer::expand(const Image& source, Image& output, PixelRect clip, int fa
 }
 
 void Renderer::drawMesh(MeshView mesh, PixelRect clip, float scale, Material material,
-    bool shadows, Image& fabric, Image& shadow) {
+    bool shadows, int patternScale, Image& fabric, Image& shadow) {
     const auto particles = mesh.points;
     if (particles.empty()) {
         fabric = {};
@@ -205,7 +205,7 @@ void Renderer::drawMesh(MeshView mesh, PixelRect clip, float scale, Material mat
     depth_.assign(count, -std::numeric_limits<float>::infinity());
     normals_.assign(particles.size(), Vec3{});
     light_.resize(particles.size());
-    const auto& surface = texture(material);
+    const auto& surface = texture(material, patternScale);
 
     for (const auto [a, b, c] : mesh.faces) {
         const auto face = cross(particles[b].position - particles[a].position,
