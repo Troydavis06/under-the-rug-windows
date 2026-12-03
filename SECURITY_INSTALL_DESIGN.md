@@ -1,0 +1,19 @@
+# Installer, startup and state design
+
+## Packaging
+
+Use Inno Setup for a per-user wizard. WiX provides MSI servicing and enterprise deployment, with additional authoring for the user-facing options. MSIX requires a trusted signing path and changes the assumptions of this Explorer-integrated Win32 app. Inno Setup can install the statically linked program, provide selectable tasks and an uninstaller, and operate at the current user's integrity level. Version and publisher information are shared with release metadata. Do not download components at install time. Use a fixed application ID for upgrades and an isolated fixture ID for install tests.
+
+Install under the current user's local Programs folder. Put configuration elsewhere. An upgrade must quiesce the installed app and preserve its configuration. Uninstallation removes installer-owned binaries and shortcuts. Explicit opt-in cleanup is limited to app-owned state and legacy settings. The application and installer remain unsigned unless a trusted signing identity is available. [WiX per-user scope](https://docs.firegiant.com/wix/schema/wxs/packagescopetype/) · [MSIX signing requirements](https://learn.microsoft.com/en-us/windows/msix/package/signing-package-overview) · [Inno Setup directives](https://jrsoftware.org/inno-setup/documentation/topic_setupsection.htm)
+
+## Startup
+
+Use one known current-user Startup folder shortcut with a separate absolute executable path and `--startup` argument. The Run registry key needs command-string handling. Task Scheduler is unnecessary for an interactive, unelevated overlay. Read and validate the actual link when presenting settings. Treat Windows Startup Apps policy as separate from shortcut registration. Detect a conflicting link and preserve it. Startup waits for Explorer through the existing timer, starts quietly, and shares the ordinary per-session instance lock. [Windows Startup known folder](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid)
+
+## Configuration and diagnostics
+
+Store a versioned binary snapshot in the user's LocalAppData folder. JSON would be readable and requires a parser, encoding policy and resource limits. The existing app already has bounded binary setting and icon codecs. Reuse these where practical and add an explicit envelope, version, size limit, and checksum. Use a unique same-directory temporary file, flush data before replacement, and preserve the last valid snapshot. Recover from a checked backup. Keep unsupported future versions intact. Legacy registry data supplies migration defaults and is never used as a command or filename.
+
+Persist per-display center, dimensions and orientation plus global fabric, texture scaling, aspect ratio, resize mode, launching behavior and display settings. Use a display interface ID where available, a GDI device name as a fallback, and normalized work-area centers. Keep disconnected layouts and choose the primary monitor as a predictable temporary fallback. Save after user changes and at clean shutdown with bounded periodic checkpoints for pending changes.
+
+Use one native settings dialog and a bounded, redacted diagnostic log. Diagnostics exclude icon parsing names, user paths and credentials. Test malformed data, interrupted writes, duplicate launch, startup conflicts, monitor changes, replacement Explorer views, install/upgrade/uninstall, and extracted release startup. Mark physical Windows or hardware scenarios separately if they cannot be exercised. [Known folders](https://learn.microsoft.com/en-us/windows/win32/shell/knownfolderid) · [Windows display identity](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-displayconfig_target_device_name) · [MoveFileEx](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-movefileexw)

@@ -1,5 +1,10 @@
 # Development progress
 
+## Security, installation and configuration
+
+* Reviewed the entry point, app and Shell windows, native icon watcher, file verbs, registry codecs, rendering allocations, packaging and runtime dependencies. Findings and decisions are in [SECURITY_AUDIT.md](SECURITY_AUDIT.md) and [SECURITY_INSTALL_DESIGN.md](SECURITY_INSTALL_DESIGN.md).
+* Planned order is audit, remediation, startup, configuration, monitor restoration, installer, integration and release. The installer phase follows the application APIs it needs.
+
 ## Road Rug improvements
 
 * Inspected the solver, rasterizer, Scene input and sizing, Explorer scanner, layer ownership, settings, and existing tests. Recorded alternatives and acceptance criteria in [RESEARCH_IMPROVEMENTS.md](RESEARCH_IMPROVEMENTS.md) and [TECHNICAL_DESIGN.md](TECHNICAL_DESIGN.md).
