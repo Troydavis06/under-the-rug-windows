@@ -1,6 +1,7 @@
 #include "win/icon_guard.hpp"
 #include "win/icon_layout.hpp"
 #include "win/instance.hpp"
+#include "win/startup.hpp"
 #include "win/shell_item.hpp"
 
 #include <commctrl.h>
@@ -120,6 +121,10 @@ struct Workspace {
         fs::remove(folder / "Drop Target" / "Drag Source.txt", ignored);
         fs::remove(folder / "Drop Target", ignored);
         fs::remove(folder / "Drag Source.txt", ignored);
+        fs::remove(folder / "Road Rug.lnk", ignored);
+        fs::remove(folder / "UnderTheRug.exe", ignored);
+        fs::remove(folder / "Other" / "UnderTheRug.exe", ignored);
+        fs::remove(folder / "Other", ignored);
         for (const auto name : {"Open me.lnk", "opened", "Before", "After"}) fs::remove(folder / name, ignored);
         fs::remove(folder, ignored);
     }
@@ -218,6 +223,32 @@ void registryPersistence() {
     std::cout << "Volatile registry coordinate and stacking persistence passed\n";
 }
 
+void startupRegistration() {
+    Workspace fixture;
+    const auto exe = fixture.folder / L"UnderTheRug.exe";
+    const auto other = fixture.folder / L"Other";
+    fs::create_directory(other);
+    std::ofstream(exe) << "fixture";
+    std::ofstream(other / exe.filename()) << "other fixture";
+    const StartupRegistration startup(fixture.folder, exe), another(fixture.folder, other / exe.filename());
+    require(startup.status() == StartupStatus::disabled && startup.setEnabled(true) &&
+        startup.status() == StartupStatus::enabled, "startup was not registered or verified");
+    require(another.status() == StartupStatus::otherCopy && another.setEnabled(false, true) &&
+        startup.status() == StartupStatus::enabled, "uninstall removed another copy's startup shortcut");
+    require(another.setEnabled(true) && another.status() == StartupStatus::enabled &&
+        startup.status() == StartupStatus::otherCopy && another.setEnabled(false),
+        "startup did not switch or disable");
+    const auto path = fixture.folder / startupLinkName;
+    std::ofstream(path) << "foreign file";
+    require(startup.status() == StartupStatus::conflict && !startup.setEnabled(true) &&
+        !startup.setEnabled(false) && fs::file_size(path) == 12,
+        "startup touched an unrelated or malformed shortcut");
+    const StartupRegistration unavailable(fixture.folder / L"missing", exe);
+    require(unavailable.status() == StartupStatus::unavailable && !unavailable.setEnabled(true),
+        "startup accepted a missing folder");
+    std::cout << "Owned Startup link creation, target validation, migration, disable and conflict handling passed\n";
+}
+
 } // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -247,13 +278,16 @@ int wmain(int argc, wchar_t** argv) {
             return marker ? 0 : 1;
         }
         if (mode == L"--guard") guardRecovery();
-        else if (mode == L"--operations") {
+        else if (mode == L"--operations" || mode == L"--startup") {
             const HRESULT ole = OleInitialize(nullptr);
             require(SUCCEEDED(ole), "could not initialize OLE");
             struct OleScope { ~OleScope() { OleUninitialize(); } } scope;
-            fileOperations();
-            dropOperations();
-            registryPersistence();
+            if (mode == L"--startup") startupRegistration();
+            else {
+                fileOperations();
+                dropOperations();
+                registryPersistence();
+            }
         } else {
             return 1;
         }
