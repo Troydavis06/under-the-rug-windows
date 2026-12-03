@@ -4,6 +4,7 @@
 
 * Reviewed the entry point, app and Shell windows, native icon watcher, file verbs, registry codecs, rendering allocations, packaging and runtime dependencies. Findings and decisions are in [SECURITY_AUDIT.md](SECURITY_AUDIT.md) and [SECURITY_INSTALL_DESIGN.md](SECURITY_INSTALL_DESIGN.md).
 * Planned order is audit, remediation, startup, configuration, monitor restoration, installer, integration and release. The installer phase follows the application APIs it needs.
+* Security hardening includes verified instance peers and typed messages, fail-closed Explorer ownership checks, DLL search restrictions, CFG, allocation limits and filename validation. All 14 Release checks passed.
 
 ## Road Rug improvements
 

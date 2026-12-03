@@ -9,6 +9,7 @@
 
 namespace rug::win {
 
+inline constexpr std::size_t maxLayerPixels = 32u * 1024 * 1024;
 struct Monitor {
     HMONITOR handle{};
     RECT work{};

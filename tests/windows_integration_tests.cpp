@@ -1,5 +1,6 @@
 #include "win/icon_guard.hpp"
 #include "win/icon_layout.hpp"
+#include "win/instance.hpp"
 #include "win/shell_item.hpp"
 
 #include <commctrl.h>
@@ -74,7 +75,16 @@ void guardRecovery() {
     require(InitCommonControlsEx(&controls) != FALSE, "ListView class failed to initialize");
     TestWindow original(true), prehidden(false);
     require(original.hwnd && prehidden.hwnd, "could not create disposable icon views");
-    NativeIconGuard guard;
+    NativeIconGuard guard(true);
+    NativeIconGuard productionGuard;
+    require(!productionGuard.cover(original.hwnd) && !productionGuard.cover(nullptr),
+        "production guard accepted a non-Explorer fixture");
+    require(!isProductPeer(original.hwnd) && !isProductPeer(nullptr), "IPC accepted an unrelated process or invalid HWND");
+    const DWORD good = static_cast<DWORD>(InstanceAction::settings), bad = 64;
+    require(decodeInstanceAction(protocolId, std::as_bytes(std::span{&good, 1})) == InstanceAction::settings &&
+        !decodeInstanceAction(protocolId, std::as_bytes(std::span{&bad, 1})) &&
+        !decodeInstanceAction(protocolId, {}) && !decodeInstanceAction(0, std::as_bytes(std::span{&good, 1})),
+        "IPC protocol accepted a malformed packet");
     require(guard.cover(prehidden.hwnd), "pre-hidden state rejected");
     guard.restore();
     require(!IsWindowVisible(prehidden.hwnd), "guard revealed a user-hidden view");
@@ -145,6 +155,8 @@ void fileOperations() {
     require(SUCCEEDED(SHBindToParent(reinterpret_cast<PCIDLIST_ABSOLUTE>(folderPidl.get()),
         IID_PPV_ARGS(parent.GetAddressOf()), &child)), "Shell parent folder unavailable");
     PITEMID_CHILD renamed{};
+    require(renameShellItem(*parent.Get(), nullptr, child, LR"(..\Not a name)", &renamed) == E_INVALIDARG &&
+        !renamed && fs::is_directory(before), "Shell rename accepted an invalid name component");
     const auto status = renameShellItem(*parent.Get(), nullptr, child, L"After", &renamed);
     const std::unique_ptr<void, decltype(&CoTaskMemFree)> result(static_cast<void*>(renamed), CoTaskMemFree);
     require(SUCCEEDED(status) && !fs::exists(before) && fs::is_directory(temporary.folder / L"After"),
@@ -217,14 +229,14 @@ int wmain(int argc, wchar_t** argv) {
                 if (i != 2) arguments += L' ';
                 arguments += argv[i];
             }
-            return watchNativeIcons(arguments);
+            return watchNativeIcons(arguments, true);
         }
         if (mode == L"--holder" && argc == 3) {
             const auto fixture = reinterpret_cast<HWND>(static_cast<UINT_PTR>(std::stoull(argv[2])));
             wchar_t title[64]{};
             if (!GetWindowTextW(fixture, title, static_cast<int>(std::size(title))) ||
                 std::wstring_view(title) != fixtureTitle) return 1;
-            NativeIconGuard owner;
+            NativeIconGuard owner(true);
             if (!owner.cover(fixture)) return 1;
             Sleep(10000);
             return 1;

@@ -22,6 +22,12 @@ Review inputs include source call sites, compiler diagnostics, PE imports and mi
 
 No Critical or High finding was established from this review. The findings and test evidence will be updated as each phase lands.
 
+## Core remediation evidence
+
+* The watcher requires the active Explorer desktop icon view, holds its owning process handle and revalidates it before restoring. Fixture mode exists only in the test executable. Close and activation requests use a bounded four-byte message and same-user/session peer checks. The same-account trust boundary remains.
+* MSVC builds specify CFG, SDL checks, and explicit PE mitigations. The app restricts runtime DLL search to System32 before initializing COM. Assembly and Shell handlers still come from Windows registration.
+* Added malformed IPC, invalid HWND, unrelated ListView, invalid rename component and bitmap budget checks. The 14 Release tests passed, including live Explorer restoration and the disposable owner crash.
+
 ## References
 
 [Windows DLL loading security](https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security) · [Control Flow Guard](https://learn.microsoft.com/en-us/windows/win32/secbp/control-flow-guard) · [Windows file replacement](https://learn.microsoft.com/en-us/windows/win32/fileio/moving-and-replacing-files) · [Inno Setup security measures](https://jrsoftware.org/inno-setup/documentation/topic_securitymeasures.htm)
