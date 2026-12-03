@@ -3,6 +3,7 @@ param(
     [Parameter(Mandatory)]
     [string]$Setup,
     [string]$PreviousSetup,
+    [switch]$ExerciseRunningUpgrade,
     [string]$LogDirectory = (Join-Path $PSScriptRoot '../build/installer-verification')
 )
 
@@ -52,6 +53,9 @@ foreach ($path in $userUninstall, $machineUninstall, $install, $startMenu, $desk
 
 $originalState = (State-Digests) -join ','
 $configExisted = Test-Path -LiteralPath $config
+if ($ExerciseRunningUpgrade) {
+    Assert (-not $configExisted -and -not (Get-Process UnderTheRug -ErrorAction SilentlyContinue)) 'Run the live upgrade check without a running Road Rug or existing file-based configuration.'
+}
 $null = New-Item -ItemType Directory -Path $config -Force
 $originalItems = (Get-Item -LiteralPath $config).Attributes
 Assert (-not ($originalItems -band [IO.FileAttributes]::ReparsePoint)) 'Use an ordinary Road Rug configuration folder.'
@@ -70,7 +74,17 @@ try {
     Run $application @('--startup-state')
     Run $application @('--disable-startup')
     Assert (-not (Test-Path -LiteralPath $startup)) 'App could not disable startup.'
+    if ($ExerciseRunningUpgrade) {
+        $running = Start-Process -FilePath $application -ArgumentList '--startup' -PassThru
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        while (-not (Test-Path -LiteralPath (Join-Path $config 'state.dat')) -and $timer.ElapsedMilliseconds -lt 8000) {
+            Start-Sleep -Milliseconds 100
+        }
+        Assert ((Test-Path -LiteralPath (Join-Path $config 'state.dat')) -and -not $running.HasExited) 'Installed app could not create configuration before upgrade.'
+        $originalState = (State-Digests) -join ','
+    }
     Run $newSetup ($quiet + "/LOG=`"$logFolder\upgrade.log`"")
+    if ($ExerciseRunningUpgrade) { Assert ($running.WaitForExit(5000)) 'Upgrade did not close the running app.' }
     $registered = Get-ItemProperty -LiteralPath $userUninstall
     $upgradedVersion = (Get-Item -LiteralPath $newSetup).VersionInfo.ProductVersion
     Assert (([version]$registered.DisplayVersion).ToString(3) -eq ([version]$upgradedVersion).ToString(3)) 'Upgrade metadata mismatch.'
@@ -80,7 +94,13 @@ try {
     Assert (((State-Digests) -join ',') -eq $originalState -and (Get-FileHash -LiteralPath $marker).Hash -eq $markerDigest) 'Upgrade changed user configuration.'
     Run $application @('--enable-startup')
     Assert-Link $startup '--startup'
+    if ($ExerciseRunningUpgrade) {
+        $running = Start-Process -FilePath $application -ArgumentList '--startup' -PassThru
+        Start-Sleep -Milliseconds 700
+        Assert (-not $running.HasExited) 'Upgraded application did not stay open.'
+    }
     Run $uninstaller ($quiet + "/LOG=`"$logFolder\uninstall.log`"")
+    if ($ExerciseRunningUpgrade) { Assert ($running.WaitForExit(5000)) 'Uninstaller did not close the running app.' }
     foreach ($path in $userUninstall, $application, $uninstaller, $startMenu, $desktop, $startup) {
         Assert (-not (Test-Path -LiteralPath $path)) 'Uninstall left installed files, registration, or shortcuts.'
     }
@@ -91,6 +111,12 @@ try {
         Run $uninstaller ($quiet + "/LOG=`"$logFolder\cleanup.log`"")
     }
     if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker }
+    if ($ExerciseRunningUpgrade -and -not (Test-Path -LiteralPath $application)) {
+        foreach ($name in 'state.dat', 'state.backup', 'state.lock', 'Road Rug.log') {
+            $path = Join-Path $config $name
+            if (Test-Path -LiteralPath $path -PathType Leaf) { Remove-Item -LiteralPath $path }
+        }
+    }
     if (-not $configExisted -and -not (Get-ChildItem -LiteralPath $config -Force | Select-Object -First 1)) {
         [IO.Directory]::Delete($config)
     }

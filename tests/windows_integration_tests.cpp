@@ -2,6 +2,7 @@
 #include "win/icon_layout.hpp"
 #include "win/instance.hpp"
 #include "win/startup.hpp"
+#include "win/settings.hpp"
 #include "win/shell_item.hpp"
 
 #include <commctrl.h>
@@ -220,6 +221,13 @@ void registryPersistence() {
     IconLayout layout{{L"Item B", L"Display 1", {44.25f, 91}}, {L"Item A", L"Display 1", {44.25f, 91}}};
     require(saveIconLayout(layout, HKEY_CURRENT_USER, key.c_str()) && loadIconLayout(HKEY_CURRENT_USER, key.c_str()) ==
         layout, "overlap order did not survive a registry reopen");
+    const DWORD unrelated = 803;
+    require(RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), L"Unrelated", REG_DWORD, &unrelated,
+        sizeof(unrelated)) == ERROR_SUCCESS && removeLegacySettings(key.c_str()) &&
+        loadIconLayout(HKEY_CURRENT_USER, key.c_str()).empty(), "purge did not remove legacy icon preferences");
+    DWORD retained{}, bytes = sizeof(retained);
+    require(RegGetValueW(HKEY_CURRENT_USER, key.c_str(), L"Unrelated", RRF_RT_REG_DWORD, nullptr, &retained,
+        &bytes) == ERROR_SUCCESS && retained == unrelated, "purge modified unrelated registry data");
     std::cout << "Volatile registry coordinate and stacking persistence passed\n";
 }
 

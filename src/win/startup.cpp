@@ -6,6 +6,7 @@
 #include <shobjidl.h>
 #include <wrl/client.h>
 #include <array>
+#include <vector>
 
 namespace rug::win {
 namespace {
@@ -37,7 +38,7 @@ ShortcutStatus inspect(const std::filesystem::path& link, const std::filesystem:
         return ShortcutStatus::unavailable;
     }
     ComPtr<IPersistFile> persistence;
-    std::array<wchar_t, 32768> target{};
+    std::vector<wchar_t> target(32768);
     std::array<wchar_t, 128> command{}, description{};
     if (FAILED(shell.As(&persistence)) || FAILED(persistence->Load(link.c_str(), STGM_READ)) ||
         shell->GetPath(target.data(), static_cast<int>(target.size()), nullptr, 0) != S_OK ||

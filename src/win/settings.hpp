@@ -2,6 +2,8 @@
 
 #include "cloth.hpp"
 
+#include <windows.h>
+
 #include <cstdint>
 #include <optional>
 #include <string_view>
@@ -30,6 +32,6 @@ std::uint32_t encode(Settings settings);
 Settings decode(std::uint32_t value);
 Settings loadSettings();
 std::optional<Vec2> loadRugDimensions(std::wstring_view display);
-bool removeLegacySettings();
+bool removeLegacySettings(LPCWSTR section = L"Software\\UnderTheRug");
 
 } // namespace rug::win

@@ -13,6 +13,9 @@
 * Settings now exposes startup, quiet launch, placement restoration, dimensions, fabric and pattern scaling, Explorer icon restoration, and configuration maintenance. The Release suite again passed all 16 checks, including synthetic DPI, resolution, orientation, display renumbering, primary change, and disconnected-display recovery. Physical hot-plug is still pending verification.
 * Inno Setup 7.1.1 built the 1.2.0 per-user installer. On a Windows 11 desktop under a medium-integrity token, the installer registered in HKCU, created and validated every shortcut, and ran the installed app's live Shell smoke check. A prior-version installer fixture upgraded in place, retained the actual startup preference and user state, and uninstalled cleanly. The fixture used previous installer metadata with the current app binary. Installation and application command-line parsing now accept standard Windows argument quoting.
 * Next is final static analysis, full integration validation, and release packaging.
+* The live application lifecycle test verified quiet startup, duplicate launches using the same controller, Settings opened through instance IPC, and fabric and pattern scale restored after a clean restart. The live installer test also closed a running installed copy during upgrade and uninstall and verified that the actual state snapshot survived both.
+* MSVC analysis found missing checks around Shell cancellation and nullable window handles, plus oversized temporary stack buffers. The final analysis build emitted no diagnostics after remediation. An early live Explorer smoke failure led to a bounded readiness probe and stage-specific diagnostics. The test then passed five consecutive runs.
+* All 16 tests passed in MSVC Release and again with AddressSanitizer. The real installer and application lifecycle checks also passed. Next is the final package rebuild, asset validation, tag, and release upload.
 
 ## Road Rug improvements
 

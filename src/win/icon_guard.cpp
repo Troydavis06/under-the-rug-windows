@@ -1,5 +1,6 @@
 #include "win/icon_guard.hpp"
 #include "win/desktop.hpp"
+#include "win/instance.hpp"
 
 #include <array>
 #include <commctrl.h>
@@ -65,11 +66,10 @@ bool NativeIconGuard::cover(HWND view) {
     Handle restoreEvent(CreateEventW(&security, TRUE, FALSE, nullptr));
     const Handle ready(CreateEventW(&security, TRUE, FALSE, nullptr));
     if (!parent || !restoreEvent || !ready) return false;
-    std::array<wchar_t, 32768> exe{};
-    const DWORD copied = GetModuleFileNameW(nullptr, exe.data(), static_cast<DWORD>(exe.size()));
-    if (!copied || copied == exe.size()) return false;
+    const auto exe = executablePath();
+    if (exe.empty()) return false;
     const auto value = [](const void* handle) { return std::to_wstring(reinterpret_cast<UINT_PTR>(handle)); };
-    std::wstring command = L"\"" + std::wstring(exe.data(), copied) + L"\" --watch-icons " +
+    std::wstring command = L"\"" + exe + L"\" --watch-icons " +
         value(parent.get()) + L" " + value(restoreEvent.get()) + L" " + value(ready.get()) + L" " +
         value(view) + L" " + value(ownerProcess.get());
     SIZE_T bytes{};
@@ -85,7 +85,7 @@ bool NativeIconGuard::cover(HWND view) {
     auto handles = std::array{parent.get(), restoreEvent.get(), ready.get(), ownerProcess.get()};
     PROCESS_INFORMATION result{};
     const bool launched = UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
-        handles.data(), sizeof(handles), nullptr, nullptr) && CreateProcessW(exe.data(), command.data(),
+        handles.data(), sizeof(handles), nullptr, nullptr) && CreateProcessW(exe.c_str(), command.data(),
         nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW, nullptr, nullptr,
         &startup.StartupInfo, &result);
     DeleteProcThreadAttributeList(startup.lpAttributeList);
