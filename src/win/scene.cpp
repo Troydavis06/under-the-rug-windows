@@ -30,15 +30,18 @@ LPCWSTR resizeCursor(ResizeDirection direction) {
 
 } // namespace
 
-Scene::Scene(Monitor monitor, Settings settings, HWND controller, ConfigurationStore* store, const RugPose* pose)
+Scene::Scene(Monitor monitor, Settings settings, HWND controller, ConfigurationStore* store,
+    RugRestoration restoration)
     : monitor_(monitor), controller_(controller), scale_(static_cast<float>(monitor.dpi) / 96.0f),
       area_{static_cast<float>(monitor.work.right - monitor.work.left) / scale_,
           static_cast<float>(monitor.work.bottom - monitor.work.top) / scale_},
-      targetSize_(constrainRugSize(pose && settings.restoreDimensions ?
-          pose->dimensions : clothSize(area_, settings.size), area_)),
+      targetSize_(constrainRugSize(restoration.pose && settings.restoreDimensions ?
+          restoration.pose->dimensions : clothSize(area_, settings.size), area_)),
       cloth_(area_, targetSize_, std::clamp(static_cast<int>(targetSize_.x / 30) + 1, 33, 65)),
-      material_(static_cast<Material>(settings.texture)),
+      material_(static_cast<Material>(settings.texture)), textureScale_(settings.textureScale),
       store_(store), shadows_(settings.shadows), lockAspect_(settings.lockAspect) {
+    const auto* pose = restoration.pose;
+    if (restoration.fallback && pose) fallbackDisplay_ = pose->display;
     if (pose && pose->center && settings.restorePosition) {
         placed_ = true;
         angle_ = pose->angle;
@@ -78,6 +81,7 @@ void Scene::reset() {
 
 void Scene::setStyle(Settings settings) {
     material_ = static_cast<Material>(settings.texture);
+    textureScale_ = settings.textureScale;
     shadows_ = settings.shadows;
     if (!draw()) wake();
 }
@@ -226,10 +230,11 @@ void Scene::positionChanged() {
 void Scene::checkpoint() {
     if (!store_ || (!checkpointSteps_ && !cloth_.grabbed() && !resizeHandle_)) return;
     const auto center = cloth_.center();
-    store_->setPose({monitor_.device,
+    store_->setPose({std::wstring(monitorKey(monitor_)),
         Vec2{std::clamp(center.x / area_.x, 0.0f, 1.0f), std::clamp(center.y / area_.y, 0.0f, 1.0f)},
         targetSize_, angle_});
     checkpointSteps_ = 0;
+    fallbackDisplay_.clear();
 }
 
 Vec2 Scene::handleCenter(ResizeDirection direction) const {
@@ -327,7 +332,7 @@ bool Scene::tick(int steps) {
 bool Scene::draw() {
     const auto work = monitor_.work;
     renderer_.draw(cloth_, {0, 0, work.right - work.left, work.bottom - work.top}, scale_,
-        material_, shadows_, active() ? RenderQuality::interactive : RenderQuality::full);
+        material_, shadows_, active() ? RenderQuality::interactive : RenderQuality::full, textureScale_);
     const auto upload = [work](LayeredWindow& window, const Image& image) {
         const auto b = image.bounds;
         return !b.empty() && window.present({work.left + b.left, work.top + b.top,

@@ -41,7 +41,7 @@ if(WIN32)
     target_compile_definitions(rug_win PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
     target_link_libraries(rug_win PUBLIC rug_core user32 gdi32 shcore shell32 advapi32 ole32 uuid comctl32)
 
-    add_executable(UnderTheRug WIN32 src/win/main.cpp src/win/scene.cpp src/win/app.rc)
+    add_executable(UnderTheRug WIN32 src/win/main.cpp src/win/scene.cpp src/win/preferences.cpp src/win/app.rc)
     target_link_libraries(UnderTheRug PRIVATE rug_win rug_core)
     if(MSVC)
         target_link_options(UnderTheRug PRIVATE /MANIFEST:NO /CETCOMPAT /HIGHENTROPYVA /NXCOMPAT /DYNAMICBASE)

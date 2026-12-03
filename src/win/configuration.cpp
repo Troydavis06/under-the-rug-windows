@@ -309,6 +309,19 @@ const RugPose* ConfigurationStore::pose(std::wstring_view display) const {
     return it == state_.rugs.end() ? nullptr : &*it;
 }
 
+RugRestoration ConfigurationStore::restore(const Monitor& display, std::span<const Monitor> connected,
+    bool fallbackHere) const {
+    if (fallbackHere && !state_.lastDisplay.empty() &&
+        (state_.settings.restorePosition || state_.settings.restoreDimensions) &&
+        std::ranges::none_of(connected, [&](const auto& monitor) {
+            return matchesMonitor(monitor, state_.lastDisplay);
+        })) {
+        if (const auto* misplaced = pose(state_.lastDisplay)) return {misplaced, true};
+    }
+    if (const auto* saved = pose(monitorKey(display))) return {saved};
+    return {pose(display.device)};
+}
+
 void ConfigurationStore::changed() {
     if (source_ == ConfigSource::disabled || source_ == ConfigSource::newer) return;
     due_ = Clock::now() + std::chrono::milliseconds(700);

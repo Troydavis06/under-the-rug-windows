@@ -14,7 +14,7 @@ inline constexpr UINT sceneWindowsChanged = WM_APP + 6;
 class Scene final : public OverlayEvents {
 public:
     Scene(Monitor monitor, Settings settings, HWND controller, ConfigurationStore* store,
-        const RugPose* pose = nullptr);
+        RugRestoration restoration = {});
     ~Scene() override;
     bool start(HINSTANCE instance);
     bool tick(int steps);
@@ -23,6 +23,7 @@ public:
     HWND shadow() const { return shadowReady_ ? shadowLayer_.handle() : nullptr; }
     HWND handles() const { return handlesReady_ ? handleLayer_.handle() : nullptr; }
     const Monitor& monitor() const { return monitor_; }
+    std::wstring_view fallbackDisplay() const { return fallbackDisplay_; }
     void setIcons(std::span<const Icon> icons);
     void setStyle(Settings settings);
     void setResizeMode(bool enabled, bool locked);
@@ -68,7 +69,9 @@ private:
     float grabHeight_{}, angle_{};
     int quietFrames_{}, grabButton_{VK_LBUTTON}, checkpointSteps_{};
     Material material_;
+    int textureScale_;
     ConfigurationStore* store_;
+    std::wstring fallbackDisplay_;
     bool shadows_, resizeMode_{}, lockAspect_, sizeCommit_{}, handlesReady_{},
         placed_{}, ready_{}, shadowReady_{};
     LayeredWindow layer_, shadowLayer_, handleLayer_;
