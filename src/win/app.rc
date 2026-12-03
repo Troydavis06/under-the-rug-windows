@@ -67,8 +67,8 @@ BEGIN
 END
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 1,1,0,0
- PRODUCTVERSION 1,1,0,0
+ FILEVERSION 1,2,0,0
+ PRODUCTVERSION 1,2,0,0
  FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
  FILEOS VOS_NT_WINDOWS32
  FILETYPE VFT_APP
@@ -77,12 +77,12 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "FileDescription", "Under the Rug for Windows"
-            VALUE "FileVersion", "1.1.0"
+            VALUE "FileDescription", "Road Rug for Windows"
+            VALUE "FileVersion", "1.2.0"
             VALUE "InternalName", "UnderTheRug"
             VALUE "OriginalFilename", "UnderTheRug.exe"
-            VALUE "ProductName", "Under the Rug"
-            VALUE "ProductVersion", "1.1.0"
+            VALUE "ProductName", "Road Rug"
+            VALUE "ProductVersion", "1.2.0"
             VALUE "LegalCopyright", "Copyright (c) 2026 Under the Rug Windows contributors"
         END
     END

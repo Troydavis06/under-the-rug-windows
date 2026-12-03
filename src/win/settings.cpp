@@ -3,7 +3,10 @@
 #include <windows.h>
 
 #include <cmath>
+#include <array>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace rug::win {
 namespace {
@@ -63,6 +66,30 @@ std::optional<Vec2> loadRugDimensions(std::wstring_view display) {
         ERROR_SUCCESS || bytes != sizeof(dimensions) || !std::isfinite(dimensions.x) ||
         !std::isfinite(dimensions.y) || dimensions.x <= 0 || dimensions.y <= 0) return std::nullopt;
     return dimensions;
+}
+
+bool removeLegacySettings() {
+    HKEY handle{};
+    const auto open = RegOpenKeyExW(HKEY_CURRENT_USER, key, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &handle);
+    if (open == ERROR_FILE_NOT_FOUND) return true;
+    if (open != ERROR_SUCCESS) return false;
+    const std::unique_ptr<std::remove_pointer_t<HKEY>, decltype(&RegCloseKey)> owned(handle, RegCloseKey);
+    std::vector<std::wstring> names{valueName, L"IconLayoutV1"};
+    for (DWORD index = 0; index < 2048; ++index) {
+        std::array<wchar_t, 1100> name{};
+        DWORD length = static_cast<DWORD>(name.size()), type{};
+        const auto result = RegEnumValueW(handle, index, name.data(), &length, nullptr, &type, nullptr, nullptr);
+        if (result == ERROR_NO_MORE_ITEMS) break;
+        if (result != ERROR_SUCCESS || type != REG_BINARY) continue;
+        const std::wstring_view value(name.data(), length);
+        if (value.starts_with(L"RugDimensionsV1 ")) names.emplace_back(value);
+    }
+    bool ok = true;
+    for (const auto& name : names) {
+        const auto result = RegDeleteValueW(handle, name.c_str());
+        if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND) ok = false;
+    }
+    return ok;
 }
 
 } // namespace rug::win

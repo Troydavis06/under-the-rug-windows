@@ -2,17 +2,20 @@
 #include <filesystem>
 
 namespace rug::win {
-enum class StartupStatus { disabled, enabled, otherCopy, conflict, unavailable };
-inline constexpr wchar_t startupLinkName[] = L"Road Rug.lnk";
+enum class ShortcutStatus { disabled, enabled, otherCopy, conflict, unavailable };
+enum class ShortcutFolder { startup, desktop };
+inline constexpr wchar_t roadRugShortcutName[] = L"Road Rug.lnk";
 
-class StartupRegistration {
+class ShortcutRegistration {
 public:
-    StartupRegistration();
-    StartupRegistration(std::filesystem::path folder, std::filesystem::path executable);
-    StartupStatus status() const;
+    explicit ShortcutRegistration(ShortcutFolder location = ShortcutFolder::startup);
+    ShortcutRegistration(std::filesystem::path folder, std::filesystem::path executable,
+        ShortcutFolder location = ShortcutFolder::startup);
+    ShortcutStatus status() const;
     bool setEnabled(bool enabled, bool onlyThisCopy = false) const;
 private:
     std::filesystem::path folder_, executable_;
+    ShortcutFolder location_;
 };
-const wchar_t* startupStatusText(StartupStatus state);
+const wchar_t* startupStatusText(ShortcutStatus state);
 }

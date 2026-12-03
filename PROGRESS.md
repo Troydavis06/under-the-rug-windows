@@ -11,6 +11,8 @@
 * The next phase will bind rug and icon positions to monitor device interfaces, test layout fallback, and expose restore preferences in Settings.
 * Rug placements use the active monitor's device-interface identifier and normalized work-area position. If a display disappears, the primary display temporarily shows its last active rug; reconnecting preserves both saved layouts. Icon placement also retains its original monitor while temporarily clamped to a reachable spot.
 * Settings now exposes startup, quiet launch, placement restoration, dimensions, fabric and pattern scaling, Explorer icon restoration, and configuration maintenance. The Release suite again passed all 16 checks, including synthetic DPI, resolution, orientation, display renumbering, primary change, and disconnected-display recovery. Physical hot-plug is still pending verification.
+* Inno Setup 7.1.1 built the 1.2.0 per-user installer. On a Windows 11 desktop under a medium-integrity token, the installer registered in HKCU, created and validated every shortcut, and ran the installed app's live Shell smoke check. A prior-version installer fixture upgraded in place, retained the actual startup preference and user state, and uninstalled cleanly. The fixture used previous installer metadata with the current app binary. Installation and application command-line parsing now accept standard Windows argument quoting.
+* Next is final static analysis, full integration validation, and release packaging.
 
 ## Road Rug improvements
 

@@ -7,7 +7,7 @@ namespace rug::win {
 
 struct Preferences {
     Settings settings;
-    StartupStatus startup;
+    ShortcutStatus startup;
     ConfigurationStore& store;
     HWND window{};
     bool registerStartup{}, resetPosition{}, resetDimensions{}, resetAll{};

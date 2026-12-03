@@ -64,9 +64,9 @@ INT_PTR CALLBACK procedure(HWND dialog, UINT message, WPARAM wparam, LPARAM lpar
         data = reinterpret_cast<Preferences*>(lparam);
         data->window = dialog;
         SetWindowLongPtrW(dialog, DWLP_USER, reinterpret_cast<LONG_PTR>(data));
-        CheckDlgButton(dialog, startup, data->startup == StartupStatus::enabled ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(dialog, startup, data->startup == ShortcutStatus::enabled ? BST_CHECKED : BST_UNCHECKED);
         EnableWindow(GetDlgItem(dialog, startup),
-            data->startup != StartupStatus::conflict && data->startup != StartupStatus::unavailable);
+            data->startup != ShortcutStatus::conflict && data->startup != ShortcutStatus::unavailable);
         SetDlgItemTextW(dialog, startupText, startupStatusText(data->startup));
         for (const auto [id, member] : checks) {
             CheckDlgButton(dialog, id, data->settings.*member ? BST_CHECKED : BST_UNCHECKED);
