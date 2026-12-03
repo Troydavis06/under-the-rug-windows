@@ -2,6 +2,7 @@
 #include "win/icon_guard.hpp"
 #include "win/icon_layer.hpp"
 #include "win/instance.hpp"
+#include "win/startup.hpp"
 
 #include <ole2.h>
 #include <shellapi.h>
@@ -29,7 +30,7 @@ constexpr UINT trayId = 1;
 enum Command : UINT {
     toggleRug = 100, resetRug, smallSize, mediumSize, largeSize, garnet, indigo, oat,
     toggleShadows, toggleIcons, toggleDisplays, customIcons, resizeMode, lockAspect, shrinkRug, growRug,
-    fitRug, exactRug, defaultRugSize, quit
+    fitRug, exactRug, defaultRugSize, toggleStartup, quit
 };
 
 struct DimensionsDialog {
@@ -484,6 +485,8 @@ private:
         AppendMenuW(popup, MF_STRING | (settings_.allDisplays ? MF_CHECKED : 0),
             toggleDisplays, L"&All displays");
         AppendMenuW(popup, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(popup, MF_STRING | (StartupRegistration().status() == StartupStatus::enabled ? MF_CHECKED : 0),
+            toggleStartup, L"Launch Road Rug at Windows startup");
         AppendMenuW(popup, MF_STRING, quit, L"&Quit Under the Rug");
         SetForegroundWindow(window_);
         const auto command = static_cast<UINT>(TrackPopupMenuEx(popup,
@@ -505,6 +508,15 @@ private:
 
     void change(UINT command, POINT at = {}) {
         switch (command) {
+        case toggleStartup: {
+            const StartupRegistration startup;
+            const bool enable = startup.status() != StartupStatus::enabled;
+            if (!startup.setEnabled(enable)) {
+                MessageBoxW(window_, startupStatusText(startup.status()), L"Could not change Road Rug startup",
+                    MB_OK | MB_ICONWARNING);
+            }
+            return;
+        }
         case quit: PostQuitMessage(0); return;
         case resetRug:
             for (auto& scene : scenes_) scene->reset();
@@ -606,7 +618,7 @@ struct InstanceLock {
 
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
+int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) try {
     if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return 1;
     const std::wstring_view command(commandLine);
     constexpr std::wstring_view watcher = L"--watch-icons ";
@@ -618,19 +630,29 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR commandLine, int) {
         const bool installed = command == L"--quit-installed";
         return requestExisting(InstanceAction::quit, installed, installed) == InstanceResult::rejected ? 1 : 0;
     }
-    const InstanceLock lock{smoke ? nullptr : CreateMutexW(nullptr, FALSE, instanceMutex)};
-    if (!smoke && lock.handle && GetLastError() == ERROR_ALREADY_EXISTS) {
-        return requestExisting(InstanceAction::show) == InstanceResult::accepted ? 0 : 1;
-    }
-    if (!smoke && !lock.handle) return 1;
     struct OleScope {
         HRESULT result{OleInitialize(nullptr)};
         ~OleScope() { if (SUCCEEDED(result)) OleUninitialize(); }
     } ole;
     if (FAILED(ole.result)) return 1;
-    try {
-        return Application(instance, smoke, liveShell, iconSmoke).run();
-    } catch (const std::exception&) {
+    if (command == L"--enable-startup" || command == L"--disable-startup") {
+        const bool enable = command == L"--enable-startup";
+        return StartupRegistration().setEnabled(enable, !enable) ? 0 : 1;
+    }
+    const bool automatic = command == L"--startup";
+    if (!command.empty() && !automatic && !smoke) return 2;
+    const InstanceLock lock{smoke ? nullptr : CreateMutexW(nullptr, FALSE, instanceMutex)};
+    if (!smoke && lock.handle && GetLastError() == ERROR_ALREADY_EXISTS) {
+        if (automatic) return 0;
+        for (int attempt = 0; attempt < 12; ++attempt) {
+            const auto result = requestExisting(InstanceAction::show);
+            if (result != InstanceResult::missing) return result == InstanceResult::accepted ? 0 : 1;
+            Sleep(50);
+        }
         return 1;
     }
+    if (!smoke && !lock.handle) return 1;
+    return Application(instance, smoke, liveShell, iconSmoke).run();
+} catch (const std::exception&) {
+    return 1;
 }

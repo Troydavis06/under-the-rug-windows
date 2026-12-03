@@ -35,7 +35,8 @@ endif()
 if(WIN32)
     enable_language(RC)
     add_library(rug_win STATIC src/win/overlay.cpp src/win/desktop.cpp src/win/icon_layout.cpp
-        src/win/icon_guard.cpp src/win/icon_layer.cpp src/win/settings.cpp src/win/shell_item.cpp src/win/instance.cpp)
+        src/win/icon_guard.cpp src/win/icon_layer.cpp src/win/settings.cpp src/win/shell_item.cpp
+        src/win/instance.cpp src/win/local_files.cpp src/win/startup.cpp)
     target_include_directories(rug_win PUBLIC src)
     target_compile_definitions(rug_win PUBLIC UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX _WIN32_WINNT=0x0A00)
     target_link_libraries(rug_win PUBLIC rug_core user32 gdi32 shcore shell32 advapi32 ole32 uuid comctl32)
@@ -65,9 +66,10 @@ if(WIN32)
         target_link_libraries(windows_integration_tests PRIVATE rug_win)
         add_test(NAME icon_guard_recovery COMMAND windows_integration_tests --guard)
         add_test(NAME shell_item_operations COMMAND windows_integration_tests --operations)
+        add_test(NAME startup_registration COMMAND windows_integration_tests --startup)
         set_tests_properties(desktop explorer_icons application explorer_application explorer_icon_mode
             PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 15)
-        set_tests_properties(icon_guard_recovery shell_item_operations PROPERTIES TIMEOUT 20)
+        set_tests_properties(icon_guard_recovery shell_item_operations startup_registration PROPERTIES TIMEOUT 20)
         set_tests_properties(overlay explorer_overlay application explorer_application explorer_icon_mode icon_guard_recovery
             PROPERTIES RESOURCE_LOCK desktop_windows)
     endif()
