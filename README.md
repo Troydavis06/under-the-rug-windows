@@ -1,8 +1,8 @@
-# Under the Rug for Windows
+# Road Rug for Windows
 
 **Give your Windows desktop a woven rug.** Peel back a corner to find the icons underneath, fold it over itself, or drag it across the desktop and watch it settle.
 
-[**Download for Windows (x64)**](https://github.com/Troydavis06/under-the-rug-windows/releases/download/v1.1.0/UnderTheRug-Windows-1.1.0-x64.zip) · [Release notes and SHA-256](https://github.com/Troydavis06/under-the-rug-windows/releases/tag/v1.1.0) · [Build from source](#build-from-source)
+[**Download the Windows x64 installer**](https://github.com/Troydavis06/under-the-rug-windows/releases/download/v1.2.0/RoadRug-Setup-1.2.0-x64.exe) · [Portable ZIP](https://github.com/Troydavis06/under-the-rug-windows/releases/download/v1.2.0/UnderTheRug-Windows-1.2.0-x64.zip) · [Release notes and SHA-256](https://github.com/Troydavis06/under-the-rug-windows/releases/tag/v1.2.0)
 
 ![Three rugs rendered by the app. Garnet Kilim has one corner folded back, alongside Indigo Loom and Oat Herringbone.](docs/images/road-rug-preview.png)
 
@@ -10,9 +10,11 @@
 
 ## Quick start
 
-1. Download and extract the ZIP to a folder you want to keep.
-2. Run `UnderTheRug.exe` and press <kbd>Win</kbd> + <kbd>D</kbd> to see your desktop.
-3. Drag any visible part of the rug. Right-click the rug or open its notification-area icon to pick a fabric, change its size, hide it, or quit.
+1. Run the installer. It installs for your Windows account and offers sign-in launch and a desktop shortcut.
+2. Launch **Road Rug** from the Start Menu and press <kbd>Win</kbd> + <kbd>D</kbd> to see your desktop.
+3. Drag any visible part of the rug. Right-click the rug or open its notification-area icon to change the fabric, resize it, hide it, or quit.
+
+For a portable copy, extract the ZIP to a folder you want to keep and run `UnderTheRug.exe`.
 
 The app runs behind ordinary windows, above your desktop icons. Click anywhere outside the fabric to interact with the desktop. Choose **Hide rug** to reach icons under it or **Reset placement** to bring the rug back over an icon cluster.
 
@@ -28,6 +30,12 @@ The app runs behind ordinary windows, above your desktop icons. Click anywhere o
 | <kbd>Ctrl</kbd> + scroll | Scale the rug up or down |
 
 Choose a fabric in the menu, toggle soft shadows and icon bumps, or switch between one rug per display and a rug on the primary display only.
+
+### Make your setup stick
+
+Open **Settings** from the tray or Start Menu. Turn on **Launch Road Rug at Windows startup** for quiet sign-in launch. Choose which rug placements, dimensions, and custom icon layouts to restore, and adjust the fabric pattern scale.
+
+Each display remembers its own placement, size, and rotation. If you unplug the display with the last active rug, it appears on the primary display until the original display returns. Road Rug restores the rug in its saved placement and lets the fabric settle again.
 
 ### Arrange desktop icons freely
 
@@ -54,29 +62,38 @@ ctest --test-dir build -C Release --output-on-failure
 .\build\Release\UnderTheRug.exe
 ```
 
-Run CTest in an interactive Explorer session to include the live Shell checks. The icon-mode test temporarily replaces the icon layer and verifies that native visibility and positions return. The 1.1.0 release passed all 14 tests in Release and AddressSanitizer builds. [Validation record](https://github.com/Troydavis06/under-the-rug-windows/blob/main/PROGRESS.md)
+Run CTest in an interactive Explorer session to include the live Shell checks. The icon-mode test temporarily replaces the icon layer and verifies that native visibility and positions return. [Validation record](PROGRESS.md) · [Security audit](SECURITY_AUDIT.md)
 
 <details>
-<summary>Build a portable ZIP or regenerate the preview</summary>
+<summary>Build the installer, make a portable ZIP, or regenerate the preview</summary>
+
+Pass the path to the Inno Setup 7 compiler when building the installer.
 
 ```powershell
+.\installer\build.ps1 -Compiler 'C:\Program Files\Inno Setup 7\ISCC.exe'
 cpack --config build/CPackConfig.cmake -C Release -B dist
 .\build\Release\render_tests.exe --preview build\render-preview.bmp
 ```
 
-CPack writes the ZIP and its SHA-256 checksum to `dist`.
+Both packagers write their artifacts and SHA-256 files to `dist`. [Inno Setup download and licensing](https://jrsoftware.org/isdl.php)
 
 </details>
 
+## Updates, uninstall, and diagnostics
+
+Run a newer installer over your installation to upgrade. To remove Road Rug, use **Settings → Apps → Installed apps** in Windows. The uninstaller offers to remove saved settings and layouts. Keeping them makes them available on reinstall.
+
+The installed and portable copies share `%LOCALAPPDATA%\UnderTheRug`. Use **Settings → Maintenance** to open that folder, view the log, export diagnostics, or reset preferences. The app keeps a previous valid snapshot for configuration recovery.
+
 ## Compatibility and limits
 
-- The portable ZIP is unsigned and targets x64 Windows with an interactive Explorer desktop. Live testing used Windows 11. Windows 10 and ARM64 were outside that test matrix.
+- The installer and ZIP are unsigned. The x64 release targets Windows 10 and 11 with an Explorer desktop. Live testing used Windows 11 x64.
 - Each display has its own rug. Movement stops at the display's work-area edge. Icon bumps approximate the shape of desktop items.
 - The optional icon layer depends on Explorer's desktop icon view. Installed Shell handlers determine item commands and drop targets.
-- Explorer recovery was tested with replacement windows and a terminated test process. A full Explorer restart and physical display hot-plug remain unverified.
+- Explorer recovery was tested with replacement windows and a terminated test process. Real sign-in, a full Explorer restart, and physical display hot-plug remain unverified.
 - Extreme compression or rapid movement can still cause brief intersections in the cloth.
 
-To quit, use **Quit Under the Rug** or run `UnderTheRug.exe --quit`. To uninstall, quit and delete the extracted folder. Per-user settings are stored under `HKCU\Software\UnderTheRug`.
+To quit, use **Quit Road Rug** in the tray menu or run `UnderTheRug.exe --quit`.
 
 ## Project notes and credits
 
