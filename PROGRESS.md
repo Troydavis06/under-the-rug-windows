@@ -16,6 +16,9 @@
 * The live application lifecycle test verified quiet startup, duplicate launches using the same controller, Settings opened through instance IPC, and fabric and pattern scale restored after a clean restart. The live installer test also closed a running installed copy during upgrade and uninstall and verified that the actual state snapshot survived both.
 * MSVC analysis found missing checks around Shell cancellation and nullable window handles, plus oversized temporary stack buffers. The final analysis build emitted no diagnostics after remediation. An early live Explorer smoke failure led to a bounded readiness probe and stage-specific diagnostics. The test then passed five consecutive runs.
 * All 16 tests passed in MSVC Release and again with AddressSanitizer. The real installer and application lifecycle checks also passed. Next is the final package rebuild, asset validation, tag, and release upload.
+* The final Windows x64 installer and portable ZIP were built and their SHA-256 files matched. The installer passed a fresh per-user lifecycle test. The ZIP contained only the binary, README, preview, and license, and the extracted app passed the live Explorer smoke check. Both executables are unsigned. [Road Rug 1.2.0 release notes](docs/releases/1.2.0.md)
+* The phase branches cover security audit, security remediation, startup integration, configuration persistence, multi-monitor restoration, Windows installer, install integration testing, and release. The older 1.1.0 integration branch remains in that release's history.
+* Remaining verification requires an actual Windows reboot or logout, a full Explorer process restart, physical monitor hot-plug, or a separate Windows 10 or ARM64 machine. Opt-in purge was verified on isolated file and registry fixtures.
 
 ## Road Rug improvements
 
